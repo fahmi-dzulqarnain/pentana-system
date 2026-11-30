@@ -892,5 +892,10 @@
     "e.g. Cash at the AGM": "cth. Tunai semasa AGM",
     "Proof (optional)": "Bukti (pilihan)",
     "Payment recorded": "Bayaran direkodkan",
-    "Bank statement": "Penyata bank"
+    "Bank statement": "Penyata bank",
+    "Approved by": "Diluluskan oleh",
+    "Rejected by": "Ditolak oleh",
+    "Reviewed by": "Disemak oleh",
+    "Admin note": "Catatan admin",
+    "No proof was uploaded. An admin recorded this payment.": "Tiada bukti dimuat naik. Bayaran ini direkodkan oleh admin."
 }

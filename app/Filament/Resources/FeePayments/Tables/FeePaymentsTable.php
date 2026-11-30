@@ -5,6 +5,7 @@ namespace App\Filament\Resources\FeePayments\Tables;
 use App\Filament\Resources\FeePayments\Actions\PaymentReviewActions;
 use App\Filament\Resources\FeePayments\FeePaymentResource;
 use App\Filament\Support\MemberName;
+use App\Models\Payment\PaymentProof;
 use App\Support\StatusLabel;
 use Filament\Actions\ActionGroup;
 use Filament\Actions\BulkActionGroup;
@@ -33,7 +34,15 @@ class FeePaymentsTable
                     ->label(__('Submitted'))
                     ->dateTime()
                     ->sortable(),
+                // Who verified, rejected or recorded it. Never shown to members.
+                TextColumn::make('reviewer')
+                    ->label(__('Reviewed by'))
+                    ->state(fn (PaymentProof $record): ?string => $record->reviewerLabel())
+                    ->placeholder('—')
+                    ->visible($canManageFinance)
+                    ->toggleable(),
             ])
+            ->modifyQueryUsing(fn ($query) => $query->with(['reviewedBy', 'bankStatementLine']))
             // Admins work the queue oldest first; members see their latest submission first.
             ->defaultSort('created_at', fn () => $canManageFinance() ? 'asc' : 'desc')
             ->filters([

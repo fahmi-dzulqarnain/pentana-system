@@ -61,14 +61,28 @@ class ViewFeePayment extends ViewRecord
                                     ->modalSubmitAction(false)
                                     ->modalCancelActionLabel(__('Close')),
                             )
+                            ->visible(fn ($record) => filled($record->proof_image_path))
+                            ->columnSpanFull(),
+                        // A payment the treasurer recorded (cash, say) has nothing to show here.
+                        TextEntry::make('no_proof')
+                            ->label(__('Payment proof'))
+                            ->state(__('No proof was uploaded. An admin recorded this payment.'))
+                            ->visible(fn ($record) => blank($record->proof_image_path))
                             ->columnSpanFull(),
                         TextEntry::make('status')
                             ->badge()
                             ->color(fn (string $state): string => FeePaymentsTable::statusColor($state))
                             ->formatStateUsing(fn (string $state): string => StatusLabel::for($state)),
+                        // Finance users only: members are told the outcome, not which admin decided it.
+                        TextEntry::make('reviewer')
+                            ->label(fn ($record) => $record->status === 'rejected' ? __('Rejected by') : __('Approved by'))
+                            ->state(fn (PaymentProof $record) => $record->reviewerLabel())
+                            ->visible(fn (PaymentProof $record) => $record->status !== 'pending'
+                                && (bool) auth()->user()?->canManageFinance()
+                                && filled($record->reviewerLabel())),
                         TextEntry::make('admin_note')
-                            ->label(__('Reason for rejection'))
-                            ->visible(fn ($record) => $record->status === 'rejected' && filled($record->admin_note)),
+                            ->label(fn ($record) => $record->status === 'rejected' ? __('Reason for rejection') : __('Admin note'))
+                            ->visible(fn ($record) => $record->status !== 'pending' && filled($record->admin_note)),
                     ])
                     ->columns(2),
 
