@@ -41,7 +41,7 @@ class PaymentReviewActions
             ])
             ->action(function (Action $action, PaymentProof $record, array $data, FinanceService $service) {
                 try {
-                    $service->verifyAndAllocate($record, (float) $data['actual_amount']);
+                    $service->verifyAndAllocate($record, (float) $data['actual_amount'], auth()->user());
                 } catch (PaymentNotPendingException) {
                     Notification::make()->warning()->title(__('This payment was already reviewed.'))->send();
                     $action->halt();
@@ -72,6 +72,7 @@ class PaymentReviewActions
                     'status' => 'rejected',
                     'admin_note' => $data['admin_note'],
                     'rejected_at' => now(),
+                    'reviewed_by_id' => auth()->id(),
                 ]);
 
                 self::reportOutcome(__('Payment rejected'), self::notifyMember($record, new PaymentRejected($record)));

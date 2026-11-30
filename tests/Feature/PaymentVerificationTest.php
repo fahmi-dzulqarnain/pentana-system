@@ -104,6 +104,30 @@ class PaymentVerificationTest extends TestCase
             ->assertActionHidden('verifyPayment');
     }
 
+    public function test_verifying_stamps_the_admin_who_approved(): void
+    {
+        $proof = $this->proof();
+        $treasurer = User::factory()->treasurer()->create();
+        $this->actingAs($treasurer);
+
+        Livewire::test(ViewFeePayment::class, ['record' => $proof->getKey()])
+            ->callAction('verifyPayment', data: ['actual_amount' => 30]);
+
+        $this->assertSame($treasurer->id, $proof->fresh()->reviewed_by_id);
+    }
+
+    public function test_rejecting_stamps_the_admin_who_rejected(): void
+    {
+        $proof = $this->proof();
+        $treasurer = User::factory()->treasurer()->create();
+        $this->actingAs($treasurer);
+
+        Livewire::test(ViewFeePayment::class, ['record' => $proof->getKey()])
+            ->callAction('rejectPayment', data: ['admin_note' => 'Receipt is unreadable']);
+
+        $this->assertSame($treasurer->id, $proof->fresh()->reviewed_by_id);
+    }
+
     public function test_rejecting_stamps_rejected_at(): void
     {
         $proof = $this->proof();
