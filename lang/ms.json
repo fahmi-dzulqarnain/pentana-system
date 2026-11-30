@@ -902,5 +902,7 @@
     "Cash": "Tunai",
     "Bank transfer": "Pindahan bank",
     "A bank transfer is matched to the bank statement when it is imported. Cash never is.": "Pindahan bank dipadankan dengan penyata bank apabila ia diimport. Tunai tidak sekali-kali dipadankan.",
-    "The member can see this note.": "Ahli boleh melihat catatan ini."
+    "The member can see this note.": "Ahli boleh melihat catatan ini.",
+    "Recorded payment": "Bayaran yang direkodkan",
+    "The amount cannot be changed here. To correct it, delete this payment and record it again.": "Jumlah tidak boleh diubah di sini. Untuk membetulkannya, padam bayaran ini dan rekodkan semula."
 }

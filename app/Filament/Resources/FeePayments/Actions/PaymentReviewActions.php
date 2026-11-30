@@ -4,6 +4,7 @@ namespace App\Filament\Resources\FeePayments\Actions;
 
 use App\Enums\PaymentMethod;
 use App\Exceptions\PaymentNotPendingException;
+use App\Filament\Resources\FeePayments\Schemas\RecordedPaymentForm;
 use App\Filament\Support\MemberName;
 use App\Models\Payment\FeePeriod;
 use App\Models\Payment\PaymentProof;
@@ -12,8 +13,6 @@ use App\Notifications\PaymentRejected;
 use App\Notifications\PaymentVerified;
 use App\Services\FinanceService;
 use Filament\Actions\Action;
-use Filament\Forms\Components\FileUpload;
-use Filament\Forms\Components\Radio;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
@@ -21,7 +20,6 @@ use Filament\Notifications\Notification;
 use Filament\Schemas\Components\Utilities\Get;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Notifications\Notification as BaseNotification;
-use Illuminate\Validation\Rule;
 
 /**
  * Verify and Reject, shared by the payments list and the payment's own page so the
@@ -127,25 +125,7 @@ class PaymentReviewActions
                     ->helperText(fn (Get $get): ?string => filled($get('user_id'))
                         ? __('Outstanding: MYR :amount', ['amount' => number_format(self::outstandingFor((int) $get('user_id')), 2)])
                         : null),
-                Radio::make('payment_method')
-                    ->label(__('Paid by'))
-                    ->options(PaymentMethod::options())
-                    ->rule(Rule::enum(PaymentMethod::class))
-                    ->required()
-                    ->inline()
-                    // Says why it matters: a cash payment must not swallow a bank credit.
-                    ->helperText(__('A bank transfer is matched to the bank statement when it is imported. Cash never is.')),
-                Textarea::make('admin_note')
-                    ->label(__('Note (optional)'))
-                    ->placeholder(__('e.g. Cash at the AGM'))
-                    ->helperText(__('The member can see this note.'))
-                    ->rows(2),
-                FileUpload::make('proof_image_path')
-                    ->label(__('Proof (optional)'))
-                    ->image()
-                    ->disk('public')
-                    ->directory('receipts')
-                    ->visibility('public'),
+                ...RecordedPaymentForm::detailFields(),
             ])
             ->action(function (array $data, FinanceService $service) {
                 // The member comes from the validated form value, never from page state.
