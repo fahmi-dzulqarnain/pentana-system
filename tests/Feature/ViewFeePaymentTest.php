@@ -113,7 +113,7 @@ class ViewFeePaymentTest extends TestCase
 
     public function test_a_payment_recorded_without_a_proof_says_so_and_shows_the_note(): void
     {
-        $proof = $this->reviewedProof('verified', image: null, extra: ['admin_note' => 'Cash at the AGM']);
+        $proof = $this->reviewedProof('verified', image: null, extra: ['admin_note' => 'Paid at the AGM', 'payment_method' => 'cash']);
 
         foreach ([User::factory()->treasurer()->create(), $proof->user] as $viewer) {
             $this->actingAs($viewer);
@@ -122,7 +122,9 @@ class ViewFeePaymentTest extends TestCase
                 ->assertSuccessful()
                 ->assertSee('No proof was uploaded')
                 ->assertSee('Admin note')
-                ->assertSee('Cash at the AGM')
+                ->assertSee('Paid at the AGM')
+                ->assertSee('Paid by')
+                ->assertSee('Cash')
                 ->assertDontSee('Reason for rejection')
                 ->assertDontSee('object-fit:contain', false);
         }

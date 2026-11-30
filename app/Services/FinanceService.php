@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Enums\PaymentMethod;
 use App\Exceptions\PaymentNotPendingException;
 use App\Models\Payment\FeePeriod;
 use App\Models\Payment\PaymentAllocation;
@@ -51,13 +52,18 @@ class FinanceService
      * treasurer saw arrive). It is created and verified in one transaction, so it is never
      * left pending and gets its allocations and receipt like any other payment.
      */
-    public function recordPayment(User $member, float $amount, User $reviewer, ?string $note = null, ?string $proofImagePath = null): PaymentProof
+    public function recordPayment(User $member, float $amount, PaymentMethod $method, User $reviewer, ?string $note = null, ?string $proofImagePath = null): PaymentProof
     {
-        return DB::transaction(function () use ($member, $amount, $reviewer, $note, $proofImagePath) {
+        return DB::transaction(function () use ($member, $amount, $method, $reviewer, $note, $proofImagePath) {
+            // Member lock before the insert: the new row's foreign key takes a share lock on
+            // the member, and two records upgrading that to FOR UPDATE would deadlock on Postgres.
+            $this->lockMember($member->id);
+
             $payment = PaymentProof::create([
                 'user_id' => $member->id,
                 'proof_image_path' => $proofImagePath,
                 'amount_claimed' => $amount,
+                'payment_method' => $method,
                 'admin_note' => $note,
                 'status' => 'pending',
             ]);

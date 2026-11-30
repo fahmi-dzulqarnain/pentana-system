@@ -2,6 +2,7 @@
 
 namespace App\Models\Payment;
 
+use App\Enums\PaymentMethod;
 use App\Enums\StatementLineOutcome;
 use App\Models\User;
 use App\Services\FinanceService;
@@ -17,12 +18,12 @@ class PaymentProof extends Model
     protected $fillable = [
         'user_id', 'proof_image_path', 'member_note', 'amount_claimed',
         'amount_verified', 'status', 'admin_note', 'verified_at', 'rejected_at',
-        'reviewed_by_id',
+        'reviewed_by_id', 'payment_method',
     ];
 
     protected function casts(): array
     {
-        return ['verified_at' => 'datetime', 'rejected_at' => 'datetime'];
+        return ['verified_at' => 'datetime', 'rejected_at' => 'datetime', 'payment_method' => PaymentMethod::class];
     }
 
     protected static function booted(): void

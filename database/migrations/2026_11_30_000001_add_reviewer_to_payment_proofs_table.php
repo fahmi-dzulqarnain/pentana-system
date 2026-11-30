@@ -16,6 +16,10 @@ return new class extends Migration
             // and for anything reviewed before this column existed.
             $table->foreignId('reviewed_by_id')->nullable()->after('rejected_at')
                 ->constrained('users')->nullOnDelete();
+
+            // PaymentMethod, for a recorded payment only. Cash never appears on a bank
+            // statement, so the statement matcher must not pair it with a bank credit.
+            $table->string('payment_method')->nullable()->after('reviewed_by_id');
         });
     }
 
@@ -23,6 +27,7 @@ return new class extends Migration
     {
         // proof_image_path stays nullable: recorded payments without an image may exist by now.
         Schema::table('payment_proofs', function (Blueprint $table) {
+            $table->dropColumn('payment_method');
             $table->dropConstrainedForeignId('reviewed_by_id');
         });
     }

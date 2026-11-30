@@ -25,7 +25,8 @@ nothing records which admin approved a payment.
 - No "mark this bill paid" flag on a bill, and no waiver.
 - No mobile app changes. `proof_image_url` is already optional in the API and both apps.
 - No linking of a recorded payment to a bank statement line by hand. A later statement
-  import still confirms it automatically, as it does for hand-verified proofs.
+  import still confirms a recorded **bank transfer** automatically, as it does for
+  hand-verified proofs.
 
 ## Anti-goals
 
@@ -57,6 +58,14 @@ nothing records which admin approved a payment.
   screens show "Bank statement".
 - The payment page hides the proof image when there is none and says so, and shows the
   admin's note.
+
+## Amendment after review (2026-11-30)
+
+The record form asks how the money was paid, **Cash** or **Bank transfer**, stored in
+`payment_proofs.payment_method` (null for proofs members upload). Cash is excluded from
+`StatementMatcher::confirmable()`. Without this, a recorded cash payment was confirmed by
+an unrelated bank credit of the same amount from the same member, and that transfer then
+never got credited. The form also says the note is visible to the member.
 
 ## Left to the builder
 

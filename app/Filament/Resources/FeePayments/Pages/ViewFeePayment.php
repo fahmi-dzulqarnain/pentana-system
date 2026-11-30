@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\FeePayments\Pages;
 
+use App\Enums\PaymentMethod;
 use App\Filament\Resources\FeePayments\Actions\PaymentReviewActions;
 use App\Filament\Resources\FeePayments\FeePaymentResource;
 use App\Filament\Resources\FeePayments\Tables\FeePaymentsTable;
@@ -69,6 +70,10 @@ class ViewFeePayment extends ViewRecord
                             ->state(__('No proof was uploaded. An admin recorded this payment.'))
                             ->visible(fn ($record) => blank($record->proof_image_path))
                             ->columnSpanFull(),
+                        TextEntry::make('payment_method')
+                            ->label(__('Paid by'))
+                            ->formatStateUsing(fn (PaymentMethod $state): string => $state->label())
+                            ->visible(fn ($record) => $record->payment_method !== null),
                         TextEntry::make('status')
                             ->badge()
                             ->color(fn (string $state): string => FeePaymentsTable::statusColor($state))

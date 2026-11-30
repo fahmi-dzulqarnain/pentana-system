@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Enums\PaymentMethod;
 use App\Filament\Resources\FeePayments\Pages\ListFeePayments;
 use App\Filament\Resources\Users\Pages\ViewUser;
 use App\Models\Payment\FeePeriod;
@@ -13,6 +14,7 @@ use App\Services\FinanceService;
 use Filament\Facades\Filament;
 use Filament\Forms\Components\Field;
 use Filament\Forms\Components\Select;
+use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
 use Illuminate\Contracts\Notifications\Dispatcher;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -59,7 +61,7 @@ class RecordPaymentTest extends TestCase
         $october = $this->bill('2026-10-01');
         $november = $this->bill('2026-11-01');
 
-        $proof = app(FinanceService::class)->recordPayment($this->member, 45, $this->treasurer, 'Cash at the AGM');
+        $proof = app(FinanceService::class)->recordPayment($this->member, 45, PaymentMethod::Cash, $this->treasurer, 'Cash at the AGM');
 
         $this->assertSame('verified', $proof->status);
         $this->assertEquals(45, $proof->amount_claimed);
@@ -67,6 +69,7 @@ class RecordPaymentTest extends TestCase
         $this->assertNull($proof->proof_image_path);
         $this->assertSame($this->treasurer->id, $proof->reviewed_by_id);
         $this->assertSame('Cash at the AGM', $proof->admin_note);
+        $this->assertSame(PaymentMethod::Cash, $proof->payment_method);
         $this->assertNotNull($proof->verified_at);
         $this->assertSame($this->member->id, $proof->user_id);
 
@@ -80,7 +83,7 @@ class RecordPaymentTest extends TestCase
 
     public function test_recording_for_a_member_with_no_bills_becomes_credit(): void
     {
-        $proof = app(FinanceService::class)->recordPayment($this->member, 50, $this->treasurer);
+        $proof = app(FinanceService::class)->recordPayment($this->member, 50, PaymentMethod::Cash, $this->treasurer);
 
         $this->assertSame(50.0, (float) $this->member->fresh()->credit);
         $this->assertSame('50.00', $proof->receipt->credit_added);
@@ -89,9 +92,10 @@ class RecordPaymentTest extends TestCase
 
     public function test_a_recorded_payment_keeps_its_proof_image_when_one_is_attached(): void
     {
-        $proof = app(FinanceService::class)->recordPayment($this->member, 30, $this->treasurer, null, 'receipts/slip.jpg');
+        $proof = app(FinanceService::class)->recordPayment($this->member, 30, PaymentMethod::BankTransfer, $this->treasurer, null, 'receipts/slip.jpg');
 
         $this->assertSame('receipts/slip.jpg', $proof->proof_image_path);
+        $this->assertSame(PaymentMethod::BankTransfer, $proof->payment_method);
     }
 
     public function test_treasurer_records_a_payment_from_the_payments_list(): void
@@ -105,6 +109,7 @@ class RecordPaymentTest extends TestCase
             ->callAction('recordPayment', data: [
                 'user_id' => $this->member->id,
                 'amount' => 30,
+                'payment_method' => 'cash',
                 'admin_note' => 'Cash at the AGM',
             ])
             ->assertHasNoActionErrors()
@@ -116,6 +121,7 @@ class RecordPaymentTest extends TestCase
         $this->assertEquals(30, $proof->amount_verified);
         $this->assertSame($this->treasurer->id, $proof->reviewed_by_id);
         $this->assertSame('Cash at the AGM', $proof->admin_note);
+        $this->assertSame(PaymentMethod::Cash, $proof->payment_method);
         Notification::assertSentTo($this->member, PaymentVerified::class);
     }
 
@@ -127,7 +133,7 @@ class RecordPaymentTest extends TestCase
         Livewire::test(ViewUser::class, ['record' => $this->member->getKey()])
             ->mountAction('recordPayment')
             ->assertActionDataSet(['user_id' => $this->member->id])
-            ->setActionData(['amount' => 20])
+            ->setActionData(['amount' => 20, 'payment_method' => 'bank_transfer'])
             ->callMountedAction()
             ->assertHasNoActionErrors();
 
@@ -139,7 +145,7 @@ class RecordPaymentTest extends TestCase
         $this->actingAs($this->treasurer);
 
         Livewire::test(ListFeePayments::class)
-            ->callAction('recordPayment', data: ['user_id' => $this->member->id, 'amount' => 0])
+            ->callAction('recordPayment', data: ['user_id' => $this->member->id, 'amount' => 0, 'payment_method' => 'cash'])
             ->assertHasActionErrors(['amount']);
 
         $this->assertSame(0, PaymentProof::count());
@@ -150,7 +156,7 @@ class RecordPaymentTest extends TestCase
         $this->actingAs($this->treasurer);
 
         Livewire::test(ListFeePayments::class)
-            ->callAction('recordPayment', data: ['user_id' => 999999, 'amount' => 30])
+            ->callAction('recordPayment', data: ['user_id' => 999999, 'amount' => 30, 'payment_method' => 'cash'])
             ->assertHasActionErrors(['user_id']);
 
         $this->assertSame(0, PaymentProof::count());
@@ -202,10 +208,48 @@ class RecordPaymentTest extends TestCase
         $this->actingAs($this->treasurer);
 
         Livewire::test(ListFeePayments::class)
-            ->callAction('recordPayment', data: ['user_id' => $this->member->id, 'amount' => 30])
+            ->callAction('recordPayment', data: ['user_id' => $this->member->id, 'amount' => 30, 'payment_method' => 'cash'])
             // assertNotified consumes the flashed notifications, so only the warning is checked.
             ->assertNotified('The member could not be notified.');
 
         $this->assertSame('verified', PaymentProof::sole()->status);
+    }
+
+    public function test_how_it_was_paid_must_be_chosen(): void
+    {
+        $this->actingAs($this->treasurer);
+
+        Livewire::test(ListFeePayments::class)
+            ->callAction('recordPayment', data: ['user_id' => $this->member->id, 'amount' => 30])
+            ->assertHasActionErrors(['payment_method' => 'required']);
+
+        Livewire::test(ListFeePayments::class)
+            ->callAction('recordPayment', data: ['user_id' => $this->member->id, 'amount' => 30, 'payment_method' => 'cheque'])
+            ->assertHasActionErrors(['payment_method']);
+
+        $this->assertSame(0, PaymentProof::count());
+    }
+
+    public function test_the_form_says_the_member_can_see_the_note(): void
+    {
+        $this->actingAs($this->treasurer);
+
+        Livewire::test(ListFeePayments::class)
+            ->mountAction('recordPayment')
+            ->assertFormFieldExists('admin_note', checkFieldUsing: fn (Textarea $field): bool => str_contains($this->hint($field), 'The member can see this note.'));
+    }
+
+    public function test_a_plain_admin_cannot_record_a_payment_from_a_members_page(): void
+    {
+        $this->actingAs(User::factory()->create(['is_admin' => true]));
+
+        Livewire::test(ViewUser::class, ['record' => $this->member->getKey()])
+            ->assertActionHidden('recordPayment')
+            // Straight to Livewire, as a tampered request would: the test helpers refuse a hidden action themselves.
+            ->call('mountAction', 'recordPayment', ['user_id' => $this->member->id, 'amount' => 30, 'payment_method' => 'cash'])
+            ->assertSet('mountedActions', [])
+            ->call('callMountedAction');
+
+        $this->assertSame(0, PaymentProof::count());
     }
 }

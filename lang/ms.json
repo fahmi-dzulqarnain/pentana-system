@@ -897,5 +897,10 @@
     "Rejected by": "Ditolak oleh",
     "Reviewed by": "Disemak oleh",
     "Admin note": "Catatan admin",
-    "No proof was uploaded. An admin recorded this payment.": "Tiada bukti dimuat naik. Bayaran ini direkodkan oleh admin."
+    "No proof was uploaded. An admin recorded this payment.": "Tiada bukti dimuat naik. Bayaran ini direkodkan oleh admin.",
+    "Paid by": "Dibayar melalui",
+    "Cash": "Tunai",
+    "Bank transfer": "Pindahan bank",
+    "A bank transfer is matched to the bank statement when it is imported. Cash never is.": "Pindahan bank dipadankan dengan penyata bank apabila ia diimport. Tunai tidak sekali-kali dipadankan.",
+    "The member can see this note.": "Ahli boleh melihat catatan ini."
 }
