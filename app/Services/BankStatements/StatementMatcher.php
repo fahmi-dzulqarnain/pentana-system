@@ -2,6 +2,7 @@
 
 namespace App\Services\BankStatements;
 
+use App\Enums\PaymentMethod;
 use App\Enums\StatementLineOutcome;
 use App\Exceptions\PaymentNotPendingException;
 use App\Models\Payment\BankStatementLine;
@@ -217,6 +218,8 @@ class StatementMatcher
 
         return PaymentProof::where('user_id', $userId)
             ->where('status', 'verified')
+            // Cash a treasurer recorded never went through the bank, so no credit can be it.
+            ->where(fn ($query) => $query->whereNull('payment_method')->orWhere('payment_method', '!=', PaymentMethod::Cash->value))
             ->whereDoesntHave('bankStatementLine')
             ->whereBetween('verified_at', [
                 $day->startOfDay()->subDays(self::CONFIRM_SLACK_DAYS),

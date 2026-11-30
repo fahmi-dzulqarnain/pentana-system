@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Enums\PaymentMethod;
 use App\Exceptions\PaymentNotPendingException;
 use App\Models\Payment\FeePeriod;
 use App\Models\Payment\PaymentAllocation;
@@ -15,10 +16,12 @@ class FinanceService
     /**
      * Verify a submitted payment proof, (re)allocate the member's funds, and issue
      * the receipt. All in one transaction, so a failure anywhere releases the number.
+     *
+     * $reviewer is the admin approving it; null when a bank statement import verifies it.
      */
-    public function verifyAndAllocate(PaymentProof $payment, float $verifiedAmount): void
+    public function verifyAndAllocate(PaymentProof $payment, float $verifiedAmount, ?User $reviewer = null): void
     {
-        DB::transaction(function () use ($payment, $verifiedAmount) {
+        DB::transaction(function () use ($payment, $verifiedAmount, $reviewer) {
             // Serialise all fund moves for this member, so another verify's allocations
             // can't land between reading $allocationIdBefore and issuing the receipt.
             $this->lockMember($payment->user_id);
@@ -35,11 +38,39 @@ class FinanceService
                 'amount_verified' => $verifiedAmount,
                 'status' => 'verified',
                 'verified_at' => now(),
+                'reviewed_by_id' => $reviewer?->id,
             ]);
 
             $this->applyAvailableFunds($payment->user);
 
             app(ReceiptService::class)->issueFor($payment->fresh(), $allocationIdBefore);
+        });
+    }
+
+    /**
+     * Record money a member paid without ever uploading a proof (cash, or a transfer the
+     * treasurer saw arrive). It is created and verified in one transaction, so it is never
+     * left pending and gets its allocations and receipt like any other payment.
+     */
+    public function recordPayment(User $member, float $amount, PaymentMethod $method, User $reviewer, ?string $note = null, ?string $proofImagePath = null): PaymentProof
+    {
+        return DB::transaction(function () use ($member, $amount, $method, $reviewer, $note, $proofImagePath) {
+            // Member lock before the insert: the new row's foreign key takes a share lock on
+            // the member, and two records upgrading that to FOR UPDATE would deadlock on Postgres.
+            $this->lockMember($member->id);
+
+            $payment = PaymentProof::create([
+                'user_id' => $member->id,
+                'proof_image_path' => $proofImagePath,
+                'amount_claimed' => $amount,
+                'payment_method' => $method,
+                'admin_note' => $note,
+                'status' => 'pending',
+            ]);
+
+            $this->verifyAndAllocate($payment, $amount, $reviewer);
+
+            return $payment->fresh();
         });
     }
 

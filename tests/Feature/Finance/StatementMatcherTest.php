@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Finance;
 
+use App\Enums\PaymentMethod;
 use App\Enums\StatementLineOutcome;
 use App\Exceptions\PaymentNotPendingException;
 use App\Models\Payment\BankStatementLine;
@@ -225,6 +226,35 @@ class StatementMatcherTest extends TestCase
         $this->assertSame(1, $result->confirmed);
         $this->assertSame([], $result->verifiedProofIds);
         Notification::assertNothingSent();
+    }
+
+    public function test_a_recorded_cash_payment_is_never_confirmed_by_a_bank_credit(): void
+    {
+        Notification::fake();
+        // The member transferred MYR 30 (no proof) and separately paid MYR 30 in cash.
+        $cash = app(FinanceService::class)->recordPayment($this->member, 30, PaymentMethod::Cash, User::factory()->treasurer()->create());
+        $line = $this->line($this->member, '30.00');
+
+        $result = $this->match([$line]);
+
+        // The transfer is still unaccounted for, so it must stay with the treasurer.
+        $this->assertSame(StatementLineOutcome::NoProof, $line->fresh()->outcome);
+        $this->assertNull($line->fresh()->payment_proof_id);
+        $this->assertNull($cash->fresh()->bankStatementLine);
+        $this->assertSame(0, $result->confirmed);
+    }
+
+    public function test_a_recorded_bank_transfer_is_confirmed_by_its_bank_credit(): void
+    {
+        Notification::fake();
+        $transfer = app(FinanceService::class)->recordPayment($this->member, 30, PaymentMethod::BankTransfer, User::factory()->treasurer()->create());
+        $line = $this->line($this->member, '30.00');
+
+        $result = $this->match([$line]);
+
+        $this->assertSame(StatementLineOutcome::Confirmed, $line->fresh()->outcome);
+        $this->assertSame($transfer->id, $line->fresh()->payment_proof_id);
+        $this->assertSame(1, $result->confirmed);
     }
 
     public function test_verified_proof_outside_the_confirm_window_is_not_confirmed(): void
