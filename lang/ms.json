@@ -883,5 +883,14 @@
     "Download": "Muat turun",
     "Attachment (optional)": "Lampiran (pilihan)",
     "An image or a PDF, up to 10 MB.": "Imej atau PDF, sehingga 10 MB.",
-    "PDF attachment": "Lampiran PDF"
+    "PDF attachment": "Lampiran PDF",
+    "Record payment": "Rekod bayaran",
+    "For a member who paid without uploading a proof, such as cash. It is saved as a verified payment, a receipt is issued and the member is notified.": "Untuk ahli yang membayar tanpa memuat naik bukti, seperti tunai. Ia disimpan sebagai bayaran yang disahkan, resit dikeluarkan dan ahli dimaklumkan.",
+    "This member has a pending proof. If it is the same payment, verify that proof instead.": "Ahli ini mempunyai bukti yang belum disemak. Jika ia bayaran yang sama, sahkan bukti itu.",
+    "Outstanding: MYR :amount": "Tertunggak: MYR :amount",
+    "Note (optional)": "Catatan (pilihan)",
+    "e.g. Cash at the AGM": "cth. Tunai semasa AGM",
+    "Proof (optional)": "Bukti (pilihan)",
+    "Payment recorded": "Bayaran direkodkan",
+    "Bank statement": "Penyata bank"
 }

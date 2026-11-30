@@ -3,19 +3,27 @@
 namespace App\Filament\Resources\FeePayments\Actions;
 
 use App\Exceptions\PaymentNotPendingException;
+use App\Filament\Support\MemberName;
+use App\Models\Payment\FeePeriod;
 use App\Models\Payment\PaymentProof;
+use App\Models\User;
 use App\Notifications\PaymentRejected;
 use App\Notifications\PaymentVerified;
 use App\Services\FinanceService;
 use Filament\Actions\Action;
+use Filament\Forms\Components\FileUpload;
+use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
 use Filament\Notifications\Notification;
+use Filament\Schemas\Components\Utilities\Get;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Notifications\Notification as BaseNotification;
 
 /**
  * Verify and Reject, shared by the payments list and the payment's own page so the
- * admin can decide right where they inspect the proof.
+ * admin can decide right where they inspect the proof. Record is for a payment that
+ * never had a proof: the treasurer enters it, already verified.
  */
 class PaymentReviewActions
 {
@@ -81,6 +89,68 @@ class PaymentReviewActions
     }
 
     /**
+     * A page action, not a row action: there is no payment yet. On a member's page the
+     * member is pre-filled; on the payments list the treasurer picks one.
+     */
+    public static function record(): Action
+    {
+        return Action::make('recordPayment')
+            ->label(__('Record payment'))
+            ->color('gray')
+            ->icon('heroicon-o-banknotes')
+            ->modalHeading(__('Record payment'))
+            ->modalSubmitActionLabel(__('Record payment'))
+            ->modalDescription(__('For a member who paid without uploading a proof, such as cash. It is saved as a verified payment, a receipt is issued and the member is notified.'))
+            ->fillForm(fn (?Model $record): array => ['user_id' => $record instanceof User ? $record->getKey() : null])
+            ->schema([
+                Select::make('user_id')
+                    ->label(__('Member'))
+                    ->options(fn (): array => User::orderBy('name')->get()
+                        ->mapWithKeys(fn (User $user): array => [$user->id => MemberName::optionLabel($user)])
+                        ->all())
+                    ->searchable()
+                    ->required()
+                    ->live()
+                    // Recording money that a waiting proof already claims would count it twice.
+                    ->helperText(fn (Get $get): ?string => self::hasPendingProof($get('user_id'))
+                        ? __('This member has a pending proof. If it is the same payment, verify that proof instead.')
+                        : null),
+                TextInput::make('amount')
+                    ->label(__('Amount received'))
+                    ->prefix('MYR')
+                    ->numeric()
+                    ->minValue(0.01)
+                    ->required()
+                    ->helperText(fn (Get $get): ?string => filled($get('user_id'))
+                        ? __('Outstanding: MYR :amount', ['amount' => number_format(self::outstandingFor((int) $get('user_id')), 2)])
+                        : null),
+                Textarea::make('admin_note')
+                    ->label(__('Note (optional)'))
+                    ->placeholder(__('e.g. Cash at the AGM'))
+                    ->rows(2),
+                FileUpload::make('proof_image_path')
+                    ->label(__('Proof (optional)'))
+                    ->image()
+                    ->disk('public')
+                    ->directory('receipts')
+                    ->visibility('public'),
+            ])
+            ->action(function (array $data, FinanceService $service) {
+                // The member comes from the validated form value, never from page state.
+                $payment = $service->recordPayment(
+                    User::findOrFail($data['user_id']),
+                    (float) $data['amount'],
+                    auth()->user(),
+                    $data['admin_note'] ?? null,
+                    $data['proof_image_path'] ?? null,
+                );
+
+                self::reportOutcome(__('Payment recorded'), self::notifyMember($payment, new PaymentVerified($payment)));
+            })
+            ->visible(fn (): bool => (bool) auth()->user()?->canManageFinance());
+    }
+
+    /**
      * The decision is already saved; a delivery failure must not undo it or hide it from
      * the admin, so it is reported and surfaced instead.
      */
@@ -102,6 +172,16 @@ class PaymentReviewActions
         if (! $notified) {
             Notification::make()->warning()->title(__('The member could not be notified.'))->send();
         }
+    }
+
+    private static function hasPendingProof(mixed $userId): bool
+    {
+        return filled($userId) && PaymentProof::where('user_id', $userId)->where('status', 'pending')->exists();
+    }
+
+    private static function outstandingFor(int $userId): float
+    {
+        return FinanceService::outstanding(FeePeriod::forMember($userId)->get());
     }
 
     private static function reviewable(PaymentProof $record): bool

@@ -2,12 +2,23 @@
 
 namespace Tests\Feature;
 
+use App\Filament\Resources\FeePayments\Pages\ListFeePayments;
+use App\Filament\Resources\Users\Pages\ViewUser;
 use App\Models\Payment\FeePeriod;
+use App\Models\Payment\PaymentProof;
 use App\Models\Payment\PaymentReceipt;
 use App\Models\User;
+use App\Notifications\PaymentVerified;
 use App\Services\FinanceService;
 use Filament\Facades\Filament;
+use Filament\Forms\Components\Field;
+use Filament\Forms\Components\Select;
+use Filament\Forms\Components\TextInput;
+use Illuminate\Contracts\Notifications\Dispatcher;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Notification;
+use Livewire\Livewire;
+use RuntimeException;
 use Tests\TestCase;
 
 class RecordPaymentTest extends TestCase
@@ -35,6 +46,12 @@ class RecordPaymentTest extends TestCase
             'status' => 'unpaid',
             'type' => 'regular',
         ]);
+    }
+
+    /** The helper text rendered under a form field ('' when there is none). */
+    private function hint(Field $field): string
+    {
+        return (string) $field->getChildSchema(Field::BELOW_CONTENT_SCHEMA_KEY)?->toHtml();
     }
 
     public function test_recording_pays_the_oldest_bills_and_issues_a_receipt(): void
@@ -75,5 +92,120 @@ class RecordPaymentTest extends TestCase
         $proof = app(FinanceService::class)->recordPayment($this->member, 30, $this->treasurer, null, 'receipts/slip.jpg');
 
         $this->assertSame('receipts/slip.jpg', $proof->proof_image_path);
+    }
+
+    public function test_treasurer_records_a_payment_from_the_payments_list(): void
+    {
+        Notification::fake();
+        $this->bill('2026-11-01');
+        $this->actingAs($this->treasurer);
+
+        Livewire::test(ListFeePayments::class)
+            ->assertActionVisible('recordPayment')
+            ->callAction('recordPayment', data: [
+                'user_id' => $this->member->id,
+                'amount' => 30,
+                'admin_note' => 'Cash at the AGM',
+            ])
+            ->assertHasNoActionErrors()
+            ->assertNotified('Payment recorded');
+
+        $proof = PaymentProof::sole();
+        $this->assertSame('verified', $proof->status);
+        $this->assertSame($this->member->id, $proof->user_id);
+        $this->assertEquals(30, $proof->amount_verified);
+        $this->assertSame($this->treasurer->id, $proof->reviewed_by_id);
+        $this->assertSame('Cash at the AGM', $proof->admin_note);
+        Notification::assertSentTo($this->member, PaymentVerified::class);
+    }
+
+    public function test_record_payment_on_a_members_page_prefills_the_member(): void
+    {
+        Notification::fake();
+        $this->actingAs($this->treasurer);
+
+        Livewire::test(ViewUser::class, ['record' => $this->member->getKey()])
+            ->mountAction('recordPayment')
+            ->assertActionDataSet(['user_id' => $this->member->id])
+            ->setActionData(['amount' => 20])
+            ->callMountedAction()
+            ->assertHasNoActionErrors();
+
+        $this->assertSame($this->member->id, PaymentProof::sole()->user_id);
+    }
+
+    public function test_amount_must_be_positive(): void
+    {
+        $this->actingAs($this->treasurer);
+
+        Livewire::test(ListFeePayments::class)
+            ->callAction('recordPayment', data: ['user_id' => $this->member->id, 'amount' => 0])
+            ->assertHasActionErrors(['amount']);
+
+        $this->assertSame(0, PaymentProof::count());
+    }
+
+    public function test_the_member_must_exist(): void
+    {
+        $this->actingAs($this->treasurer);
+
+        Livewire::test(ListFeePayments::class)
+            ->callAction('recordPayment', data: ['user_id' => 999999, 'amount' => 30])
+            ->assertHasActionErrors(['user_id']);
+
+        $this->assertSame(0, PaymentProof::count());
+    }
+
+    public function test_plain_admins_and_members_cannot_record_a_payment(): void
+    {
+        $this->actingAs(User::factory()->create(['is_admin' => true]));
+        Livewire::test(ListFeePayments::class)->assertActionHidden('recordPayment');
+
+        $this->actingAs($this->member);
+        Livewire::test(ListFeePayments::class)->assertActionHidden('recordPayment');
+    }
+
+    public function test_the_form_warns_about_a_pending_proof(): void
+    {
+        PaymentProof::create([
+            'user_id' => $this->member->id,
+            'proof_image_path' => 'receipts/r.jpg',
+            'amount_claimed' => 30,
+            'status' => 'pending',
+        ]);
+        $this->actingAs($this->treasurer);
+
+        Livewire::test(ViewUser::class, ['record' => $this->member->getKey()])
+            ->mountAction('recordPayment')
+            ->assertFormFieldExists('user_id', checkFieldUsing: fn (Select $field): bool => str_contains($this->hint($field), 'has a pending proof'));
+
+        // Nobody else's pending proof triggers it.
+        Livewire::test(ViewUser::class, ['record' => $this->treasurer->getKey()])
+            ->mountAction('recordPayment')
+            ->assertFormFieldExists('user_id', checkFieldUsing: fn (Select $field): bool => $this->hint($field) === '');
+    }
+
+    public function test_the_form_shows_what_the_member_still_owes(): void
+    {
+        $this->bill('2026-10-01');
+        $this->bill('2026-11-01');
+        $this->actingAs($this->treasurer);
+
+        Livewire::test(ViewUser::class, ['record' => $this->member->getKey()])
+            ->mountAction('recordPayment')
+            ->assertFormFieldExists('amount', checkFieldUsing: fn (TextInput $field): bool => str_contains($this->hint($field), 'Outstanding: MYR 60.00'));
+    }
+
+    public function test_a_failed_notification_does_not_undo_the_payment(): void
+    {
+        $this->mock(Dispatcher::class)->shouldReceive('send')->andThrow(new RuntimeException('mail down'));
+        $this->actingAs($this->treasurer);
+
+        Livewire::test(ListFeePayments::class)
+            ->callAction('recordPayment', data: ['user_id' => $this->member->id, 'amount' => 30])
+            // assertNotified consumes the flashed notifications, so only the warning is checked.
+            ->assertNotified('The member could not be notified.');
+
+        $this->assertSame('verified', PaymentProof::sole()->status);
     }
 }
