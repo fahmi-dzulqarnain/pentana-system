@@ -95,12 +95,15 @@ class PaymentReviewActions
      */
     public static function record(): Action
     {
+        // One wording for the button, the modal's heading and its submit button.
+        $label = __('Record payment');
+
         return Action::make('recordPayment')
-            ->label(__('Record payment'))
+            ->label($label)
             ->color('gray')
             ->icon('heroicon-o-banknotes')
-            ->modalHeading(__('Record payment'))
-            ->modalSubmitActionLabel(__('Record payment'))
+            ->modalHeading($label)
+            ->modalSubmitActionLabel($label)
             ->modalDescription(__('For a member who paid without uploading a proof, such as cash. It is saved as a verified payment, a receipt is issued and the member is notified.'))
             ->fillForm(fn (?Model $record): array => ['user_id' => $record instanceof User ? $record->getKey() : null])
             ->schema([

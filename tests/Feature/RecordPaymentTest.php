@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Enums\PaymentMethod;
+use App\Filament\Resources\FeePayments\Actions\PaymentReviewActions;
 use App\Filament\Resources\FeePayments\Pages\ListFeePayments;
 use App\Filament\Resources\Users\Pages\ViewUser;
 use App\Models\Payment\FeePeriod;
@@ -123,6 +124,18 @@ class RecordPaymentTest extends TestCase
         $this->assertSame('Cash at the AGM', $proof->admin_note);
         $this->assertSame(PaymentMethod::Cash, $proof->payment_method);
         Notification::assertSentTo($this->member, PaymentVerified::class);
+    }
+
+    public function test_the_button_the_modal_heading_and_its_submit_button_share_one_wording(): void
+    {
+        foreach (['en' => 'Record payment', 'ms' => 'Rekod bayaran', 'id' => 'Catat pembayaran'] as $locale => $wording) {
+            app()->setLocale($locale);
+            $action = PaymentReviewActions::record();
+
+            $this->assertSame($wording, $action->getLabel());
+            $this->assertSame($wording, $action->getModalHeading());
+            $this->assertSame($wording, $action->getModalSubmitActionLabel());
+        }
     }
 
     public function test_record_payment_on_a_members_page_prefills_the_member(): void
