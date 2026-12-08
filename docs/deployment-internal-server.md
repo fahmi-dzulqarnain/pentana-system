@@ -379,6 +379,99 @@ signature needs the raw R‖S form, not the DER that `openssl_sign` returns.
 Tokens from a build type you no longer target are permanently dead and can be deleted from
 `device_tokens`.
 
+## 7b. Push notifications (Android, Firebase)
+
+Android phones get push through Firebase Cloud Messaging (FCM), beside the iPhone push in
+section 7. It is **off until `FIREBASE_CREDENTIALS` is set**: with the key unset nothing
+contacts Firebase and nothing else changes — iPhone push, bell and email behave as before.
+
+**Firebase side** (once, in the [Firebase console](https://console.firebase.google.com)):
+
+1. Create a Firebase project (or use the existing one).
+2. Add an Android app with package name `my.silentmode.pentana`.
+3. Project settings → Service accounts → *Generate new private key*. This downloads a JSON
+   file — treat it like a password.
+
+The JSON must come from **the same Firebase project whose values the Android app is built
+with**. See *Wrong project* below for what happens otherwise.
+
+**Key on the server** — never in git, and `php-fpm` (running as `www-data`) must read it.
+Same method as the APNs `.p8`: ACLs, because `chgrp www-data` fails here.
+
+```bash
+ssh pentana 'mkdir -p /var/www/pentana/storage/app/private/firebase'
+scp ~/Downloads/<project-id>-firebase-adminsdk-XXXXX-XXXXXXXXXX.json pentana:/var/www/pentana/storage/app/private/firebase/service-account.json
+ssh pentana 'cd /var/www/pentana && chmod 640 storage/app/private/firebase/service-account.json'
+```
+
+```bash
+setfacl -m u:www-data:x storage/app/private/firebase
+setfacl -m u:www-data:r storage/app/private/firebase/service-account.json
+```
+
+The `storage/app/private` ACLs from section 7 (`rwx` plus the default `-d` entry) must
+already be in place; the `firebase` directory only needs traverse, like `apns`.
+
+**Env** (then `php artisan optimize` — config is cached, so edits don't take effect without
+it; `php artisan config:clear` alone also works but leaves config uncached):
+
+```dotenv
+FIREBASE_CREDENTIALS=/var/www/pentana/storage/app/private/firebase/service-account.json
+FIREBASE_HTTP_CLIENT_TIMEOUT=5
+PUSH_ANDROID_FRESH_DAYS=14
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `FIREBASE_CREDENTIALS` | unset | Absolute path to the service-account JSON. Unset = FCM off. |
+| `FIREBASE_HTTP_CLIENT_TIMEOUT` | `5` | Seconds before a call to Firebase counts as failed. |
+| `PUSH_ANDROID_FRESH_DAYS` | `14` | How long an Android token counts as reachable after the app last confirmed it. |
+
+Only `FIREBASE_CREDENTIALS` needs setting; the other two are shown with their defaults.
+
+### Who gets an Android push
+
+A member gets one when `FIREBASE_CREDENTIALS` is set and they have an `android` row in
+`device_tokens`. For routine notices ("push instead of email"), the push replaces the email
+only if the app confirmed its token within the last 14 days (`device_tokens.confirmed_at`,
+refreshed every time the app registers its token). A token older than that, or never
+confirmed, still gets the push **and** the member gets the email — Android can accept a push
+silently after notifications are switched off or the app is removed, so a stale token is not
+trusted to replace email. iPhone tokens are unaffected.
+
+### Failures
+
+A Firebase problem never breaks the bell or the email.
+
+- **Dead token** — Firebase says the token is unregistered or unknown, or rejects it as an
+  invalid token. It is deleted from `device_tokens` on the first failure, so the member falls
+  back to email, and the app registers a new one the next time it is opened. This is not
+  written to `laravel.log`.
+- **Any other failure** (network, Firebase server error, authentication) is reported to
+  `storage/logs/laravel.log` and stops further FCM calls for the rest of that web request or
+  scheduled command, so a fan-out cannot run into the 30-second php-fpm limit. Members skipped
+  that way get the bell only for that notice. The next request or command tries Firebase again.
+
+### Wrong project
+
+Firebase reports a token that belongs to a *different* Firebase project as a sender
+mismatch, and the server treats that as a dead token. So if the service-account JSON is for
+the wrong project, Android tokens are **deleted as notices go out**: those members fall back
+to email, and their apps register again the next time they are opened. Nothing in
+`laravel.log` flags it. If Android members suddenly lose push after setup, check first that
+the JSON's project is the one the app was built with (`project_id` inside the JSON).
+
+### Diagnosing
+
+- No Android push at all: confirm `FIREBASE_CREDENTIALS` is set, the path is absolute and the
+  file is readable by `www-data` (`sudo -u www-data head -c1 <path>`), and that you ran
+  `php artisan optimize` after editing `.env`.
+- `grep -i -E 'firebase|fcm|google' storage/logs/laravel.log | tail` for credential, network
+  or server errors.
+- `device_tokens` rows for the member with `platform = 'android'`: none means the app has not
+  registered (or the token was pruned); check `confirmed_at` against the 14-day window if a
+  member gets both push and email.
+
 ## 8. Email (Resend)
 
 Working in production as of 2026-10-14. Outbound mail goes through Resend's SMTP relay,
@@ -629,6 +722,8 @@ On the first real statement, spot-check every auto-verified line.
       `member@silentmode.my` test account) — it is there because local dev shares the live
       Supabase instance, which is worth separating before real dues data exists
 - [x] APNs push — key `CVS8SF75ZU` deployed, `APN_PRODUCTION=true`, delivery verified on device
+- [ ] Android push (FCM) — service-account JSON from the app's Firebase project on the server,
+      `FIREBASE_CREDENTIALS` set (section 7b); inert until then
 - [x] Member access from outside — resolved by the tunnel; mobile app can now reach it
 - [ ] Cloudflare Access (or equivalent) in front, and a change-request addendum for the public exposure
 - [ ] Inbound mail: decide between Cloudflare Email Routing and a Resend Inbound webhook,

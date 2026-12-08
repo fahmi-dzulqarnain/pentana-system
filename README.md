@@ -139,5 +139,7 @@ that passkeys require).
 - [`docs/notifications.md`](docs/notifications.md) — the complete notification
   reference: every trigger (admin actions + scheduled commands), audiences,
   channels (bell/mail/APNs push), double-send guards, and failure semantics.
+- [`docs/deployment-internal-server.md`](docs/deployment-internal-server.md) §7b — switching on
+  Android push (Firebase) on the server; inert until `FIREBASE_CREDENTIALS` is set.
 - Per-feature design specs and implementation plans live under
   [`docs/superpowers/`](docs/superpowers/) (`specs/` and `plans/`).
