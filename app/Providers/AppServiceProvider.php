@@ -32,6 +32,7 @@ use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Vite;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Validation\Rules\Password;
+use Kreait\Firebase\Exception\Messaging\InvalidArgument;
 use Kreait\Firebase\Messaging\SendReport;
 use Livewire\Livewire;
 use NotificationChannels\Apn\ApnChannel;
@@ -146,13 +147,20 @@ class AppServiceProvider extends ServiceProvider
         // uninstalled, token rotated) must go, or the member stays off email for good. A
         // rejected message is our bug: report it, but it is neither an outage nor a dead token.
         // Anything else means Firebase itself is struggling, so stop calling it for this run.
+        // messageTargetWasInvalid() is only a regex on the error text, and Google's auth error
+        // ("Request had invalid authentication credentials. Expected OAuth 2 access token...")
+        // matches it, so it counts only when the error really is an InvalidArgument: bad
+        // credentials must never delete members' tokens.
         Event::listen(NotificationFailed::class, function (NotificationFailed $e): void {
             $report = $e->data['report'] ?? null;
             if ($e->channel !== FcmChannel::class || ! $report instanceof SendReport) {
                 return;
             }
 
-            if ($report->messageWasSentToUnknownToken() || $report->messageTargetWasInvalid()) {
+            $deadToken = $report->messageWasSentToUnknownToken()
+                || ($report->error() instanceof InvalidArgument && $report->messageTargetWasInvalid());
+
+            if ($deadToken) {
                 DeviceToken::where('token', $report->target()->value())->delete();
 
                 return;

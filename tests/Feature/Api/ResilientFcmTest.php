@@ -12,6 +12,7 @@ use Illuminate\Notifications\Events\NotificationSent;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Exceptions;
 use Kreait\Firebase\Contract\Messaging;
+use Kreait\Firebase\Exception\Messaging\AuthenticationError;
 use Kreait\Firebase\Exception\Messaging\InvalidArgument;
 use Kreait\Firebase\Exception\Messaging\InvalidMessage;
 use Kreait\Firebase\Exception\Messaging\NotFound;
@@ -125,28 +126,61 @@ class ResilientFcmTest extends TestCase
     public function test_after_a_transport_failure_fcm_is_not_called_again_in_the_same_run(): void
     {
         Exceptions::fake();
-        $this->fakeMessaging()->shouldReceive('sendMulticast')->once()->andThrow(new RuntimeException('firebase down'));
+        $calls = 0;
+        $this->fakeMessaging()->shouldReceive('sendMulticast')->andReturnUsing(function () use (&$calls): never {
+            $calls++;
+
+            throw new RuntimeException('firebase down');
+        });
         $members = [$this->androidMember('fcm-1'), $this->androidMember('fcm-2'), $this->androidMember('fcm-3')];
 
         foreach ($members as $member) {
             $member->notify(new BillReminder(10, 1));
         }
 
+        $this->assertSame(1, $calls, 'FCM was called again after the outage');
         $this->assertTrue(ResilientFcmChannel::transportIsDown());
         foreach ($members as $member) {
             $this->assertSame(1, $member->notifications()->count(), 'bell missing');
         }
-        // Mockery's once() fails on a second call; the member after the outage did not even resolve it.
     }
 
     public function test_a_down_transport_does_not_resolve_the_channel_at_all(): void
     {
-        $this->fakeMessaging();
-        $this->app->bind(FcmChannel::class, fn () => throw new RuntimeException('must not be resolved'));
+        Exceptions::fake();
+        $resolved = 0;
+        $this->app->bind(FcmChannel::class, function () use (&$resolved): never {
+            $resolved++;
+
+            throw new RuntimeException('must not be resolved');
+        });
+        $this->app->bind(Messaging::class, function () use (&$resolved): never {
+            $resolved++;
+
+            throw new RuntimeException('must not be resolved');
+        });
         $member = $this->androidMember();
         ResilientFcmChannel::markTransportDown();
 
         $this->assertNull((new ResilientFcmChannel)->send($member, new BillReminder(10, 1)));
+
+        $this->assertSame(0, $resolved, 'the container was asked for FCM while the transport was down');
+        Exceptions::assertNothingReported();
+    }
+
+    public function test_an_authentication_error_that_mentions_an_invalid_token_keeps_the_token_and_stops_the_run(): void
+    {
+        Exceptions::fake();
+        $member = $this->androidMember('fcm-1');
+
+        $report = $this->failureReport('fcm-1', new AuthenticationError('Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential.'));
+        $this->assertTrue($report->messageTargetWasInvalid(), 'the regex trap this test guards against is not present');
+
+        $this->dispatchFailure($member, $report);
+
+        $this->assertDatabaseHas('device_tokens', ['token' => 'fcm-1', 'user_id' => $member->id]);
+        $this->assertTrue(ResilientFcmChannel::transportIsDown());
+        Exceptions::assertReported(AuthenticationError::class);
     }
 
     public function test_a_transient_report_failure_also_marks_the_transport_down(): void
