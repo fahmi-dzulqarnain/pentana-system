@@ -6,7 +6,7 @@ use App\Filament\Pages\MyLunch;
 use App\Mail\BrandedMail;
 use App\Models\Lunch;
 use App\Models\QueuedEmail;
-use App\Notifications\Concerns\PushesViaApn;
+use App\Notifications\Concerns\PushesToDevices;
 use App\Support\TimeFormat;
 use Filament\Actions\Action;
 use Filament\Notifications\Notification as FilamentNotification;
@@ -17,7 +17,7 @@ use Symfony\Component\Mime\Email as SymfonyEmail;
 
 class LunchPublished extends Notification
 {
-    use PushesViaApn;
+    use PushesToDevices;
 
     // Sent synchronously (not ShouldQueue): this deployment has no queue worker, so inline
     // delivery guarantees the bell + logged email actually fire on publish. Re-add ShouldQueue
@@ -35,12 +35,12 @@ class LunchPublished extends Notification
         return ApnMessage::create()->title($this->pushTitle())->body($this->pushBody());
     }
 
-    private function pushTitle(): string
+    protected function pushTitle(): string
     {
         return __('Lunch published: :menu', ['menu' => $this->menusLine() ?: __('Menu')]);
     }
 
-    private function pushBody(): string
+    protected function pushBody(): string
     {
         return __('Order by :deadline.', ['deadline' => $this->lunch->deadline->translatedFormat(TimeFormat::time().', D j M')]);
     }

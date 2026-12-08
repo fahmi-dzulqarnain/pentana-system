@@ -15,7 +15,7 @@ Every notification class lives in `app/Notifications/` and extends Laravel's
 | APNs push | Native iOS push via `laravel-notification-channels/apn` | Conditional — see below |
 
 **APNs is opt-in per environment and per member.** The
-`PushesViaApn` concern (`app/Notifications/Concerns/PushesViaApn.php`) appends
+`PushesToDevices` concern (`app/Notifications/Concerns/PushesToDevices.php`) appends
 the APNs channel only when **both** hold:
 
 1. `config('broadcasting.connections.apn.key_id')` is set (the `APN_*` env

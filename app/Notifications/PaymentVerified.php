@@ -7,7 +7,7 @@ use App\Mail\BrandedMail;
 use App\Models\Payment\FeePeriod;
 use App\Models\Payment\PaymentProof;
 use App\Models\QueuedEmail;
-use App\Notifications\Concerns\PushesViaApn;
+use App\Notifications\Concerns\PushesToDevices;
 use App\Services\FinanceService;
 use App\Services\ReceiptPdf;
 use Filament\Actions\Action;
@@ -24,7 +24,7 @@ use Symfony\Component\Mime\Email as SymfonyEmail;
  */
 class PaymentVerified extends Notification
 {
-    use PushesViaApn;
+    use PushesToDevices;
 
     public function __construct(public PaymentProof $payment) {}
 
@@ -36,7 +36,7 @@ class PaymentVerified extends Notification
 
     public function toApn(object $notifiable): ApnMessage
     {
-        return ApnMessage::create()->title($this->title())->body($this->summary());
+        return ApnMessage::create()->title($this->pushTitle())->body($this->pushBody());
     }
 
     public function toMail(object $notifiable): MailMessage
@@ -44,7 +44,7 @@ class PaymentVerified extends Notification
         $mail = (new BrandedMail)
             ->tone('payment', '✅', __('Payments'))
             ->subject(__('Your payment has been verified'))
-            ->greeting($this->title())
+            ->greeting($this->pushTitle())
             ->line(__('We verified your payment of MYR :amount.', ['amount' => $this->money($this->verified())]));
 
         if (round($this->verified(), 2) !== round((float) $this->payment->amount_claimed, 2)) {
@@ -95,8 +95,8 @@ class PaymentVerified extends Notification
     public function toDatabase(object $notifiable): array
     {
         return FilamentNotification::make()
-            ->title($this->title())
-            ->body($this->summary())
+            ->title($this->pushTitle())
+            ->body($this->pushBody())
             ->icon('heroicon-o-check-badge')
             ->success()
             ->actions([
@@ -105,13 +105,13 @@ class PaymentVerified extends Notification
             ->getDatabaseMessage();
     }
 
-    private function title(): string
+    protected function pushTitle(): string
     {
         return __('Payment verified');
     }
 
     /** One line for the bell and the lock screen. */
-    private function summary(): string
+    protected function pushBody(): string
     {
         $months = $this->months();
 

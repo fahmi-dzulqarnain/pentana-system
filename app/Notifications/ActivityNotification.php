@@ -4,7 +4,7 @@ namespace App\Notifications;
 
 use App\Filament\Pages\MyActivities;
 use App\Models\Activity;
-use App\Notifications\Concerns\PushesViaApn;
+use App\Notifications\Concerns\PushesToDevices;
 use Illuminate\Notifications\Notification;
 use NotificationChannels\Apn\ApnMessage;
 
@@ -14,7 +14,7 @@ use NotificationChannels\Apn\ApnMessage;
  */
 abstract class ActivityNotification extends Notification
 {
-    use PushesViaApn;
+    use PushesToDevices;
 
     public function __construct(public Activity $activity) {}
 
@@ -26,9 +26,7 @@ abstract class ActivityNotification extends Notification
 
     public function toApn(object $notifiable): ApnMessage
     {
-        return ApnMessage::create()
-            ->title($this->pushTitle())
-            ->body($this->pushBody());
+        return ApnMessage::create()->title($this->pushTitle())->body($this->pushBody());
     }
 
     /** Push/bell title - implemented per notification. */

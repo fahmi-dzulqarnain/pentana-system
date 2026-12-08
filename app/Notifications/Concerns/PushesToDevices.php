@@ -3,14 +3,40 @@
 namespace App\Notifications\Concerns;
 
 use App\Notifications\Channels\ResilientApnChannel;
+use NotificationChannels\Fcm\FcmMessage;
+use NotificationChannels\Fcm\Resources\Notification as FcmNotification;
 
 /**
- * Adds APNs delivery to a notification - but only when APNs is configured and the
+ * Adds device push to a notification - but only when APNs is configured and the
  * member actually has a device token. Dev/test environments without `APN_*` env
  * never gain the channel, so notifications keep working without touching APNs.
+ *
+ * Each notification states its push text once (pushTitle/pushBody/pushData); APNs and
+ * FCM messages are both built from it, so the two platforms can never drift apart.
  */
-trait PushesViaApn
+trait PushesToDevices
 {
+    abstract protected function pushTitle(): string;
+
+    abstract protected function pushBody(): string;
+
+    /**
+     * Extra key/values for the app to act on (FCM data values must all be strings).
+     *
+     * @return array<string, string>
+     */
+    protected function pushData(): array
+    {
+        return [];
+    }
+
+    public function toFcm(object $notifiable): FcmMessage
+    {
+        return FcmMessage::create()
+            ->notification(new FcmNotification(title: $this->pushTitle(), body: $this->pushBody()))
+            ->data($this->pushData());
+    }
+
     /** @param  array<int, string>  $channels */
     protected function withApn(object $notifiable, array $channels): array
     {

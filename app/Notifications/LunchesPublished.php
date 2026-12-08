@@ -6,7 +6,7 @@ use App\Filament\Pages\MyLunch;
 use App\Mail\BrandedMail;
 use App\Models\Lunch;
 use App\Models\QueuedEmail;
-use App\Notifications\Concerns\PushesViaApn;
+use App\Notifications\Concerns\PushesToDevices;
 use App\Support\TimeFormat;
 use Filament\Actions\Action;
 use Filament\Notifications\Notification as FilamentNotification;
@@ -22,7 +22,7 @@ use Symfony\Component\Mime\Email as SymfonyEmail;
  */
 class LunchesPublished extends Notification
 {
-    use PushesViaApn;
+    use PushesToDevices;
 
     /** @var Collection<int, Lunch> in date order */
     public Collection $lunches;
@@ -41,15 +41,15 @@ class LunchesPublished extends Notification
 
     public function toApn(object $notifiable): ApnMessage
     {
-        return ApnMessage::create()->title($this->title())->body($this->body());
+        return ApnMessage::create()->title($this->pushTitle())->body($this->pushBody());
     }
 
-    private function title(): string
+    protected function pushTitle(): string
     {
         return __('Lunch published for :count days', ['count' => $this->lunches->count()]);
     }
 
-    private function body(): string
+    protected function pushBody(): string
     {
         return __(':first to :last. Order each day before its deadline.', [
             'first' => $this->lunches->first()->date->translatedFormat('D j M'),
@@ -61,7 +61,7 @@ class LunchesPublished extends Notification
     {
         $mail = (new BrandedMail)
             ->tone('lunch', '🍱', __('Lunch'))
-            ->subject($this->title())
+            ->subject($this->pushTitle())
             ->greeting(__('Lunch is on the menu'))
             ->line(__('Menus are published for these days:'));
 
@@ -85,8 +85,8 @@ class LunchesPublished extends Notification
     public function toDatabase(object $notifiable): array
     {
         return FilamentNotification::make()
-            ->title($this->title())
-            ->body($this->body())
+            ->title($this->pushTitle())
+            ->body($this->pushBody())
             ->icon('heroicon-o-ticket')
             ->success()
             ->actions([

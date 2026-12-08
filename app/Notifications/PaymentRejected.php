@@ -6,7 +6,7 @@ use App\Filament\Resources\FeePayments\FeePaymentResource;
 use App\Mail\BrandedMail;
 use App\Models\Payment\PaymentProof;
 use App\Models\QueuedEmail;
-use App\Notifications\Concerns\PushesViaApn;
+use App\Notifications\Concerns\PushesToDevices;
 use App\Providers\AppServiceProvider;
 use Filament\Actions\Action;
 use Filament\Notifications\Notification as FilamentNotification;
@@ -23,7 +23,7 @@ use Symfony\Component\Mime\Email as SymfonyEmail;
  */
 class PaymentRejected extends Notification
 {
-    use PushesViaApn;
+    use PushesToDevices;
 
     public function __construct(public PaymentProof $payment) {}
 
@@ -35,9 +35,7 @@ class PaymentRejected extends Notification
 
     public function toApn(object $notifiable): ApnMessage
     {
-        return ApnMessage::create()
-            ->title($this->title())
-            ->body(__('MYR :amount: :reason', ['amount' => $this->amount(), 'reason' => Str::limit($this->reason(), 120)]));
+        return ApnMessage::create()->title($this->pushTitle())->body($this->pushBody());
     }
 
     public function toMail(object $notifiable): MailMessage
@@ -45,7 +43,7 @@ class PaymentRejected extends Notification
         return (new BrandedMail)
             ->tone('alert', '🧾', __('Payments'))
             ->subject(__('Your payment could not be verified'))
-            ->greeting($this->title())
+            ->greeting($this->pushTitle())
             ->line(__('We could not verify your payment of MYR :amount submitted on :date.', [
                 'amount' => $this->amount(),
                 'date' => $this->payment->created_at->translatedFormat(AppServiceProvider::DATE_FORMAT),
@@ -63,7 +61,7 @@ class PaymentRejected extends Notification
     public function toDatabase(object $notifiable): array
     {
         return FilamentNotification::make()
-            ->title($this->title())
+            ->title($this->pushTitle())
             // e(): the admin's reason shows as typed, never as markup.
             ->body(e(__('MYR :amount: :reason', ['amount' => $this->amount(), 'reason' => $this->reason()])))
             ->icon('heroicon-o-x-circle')
@@ -74,9 +72,14 @@ class PaymentRejected extends Notification
             ->getDatabaseMessage();
     }
 
-    private function title(): string
+    protected function pushTitle(): string
     {
         return __('Payment not verified');
+    }
+
+    protected function pushBody(): string
+    {
+        return __('MYR :amount: :reason', ['amount' => $this->amount(), 'reason' => Str::limit($this->reason(), 120)]);
     }
 
     private function reason(): string

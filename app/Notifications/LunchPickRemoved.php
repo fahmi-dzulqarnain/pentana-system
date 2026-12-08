@@ -6,7 +6,7 @@ use App\Filament\Pages\MyLunch;
 use App\Mail\BrandedMail;
 use App\Models\Lunch;
 use App\Models\QueuedEmail;
-use App\Notifications\Concerns\PushesViaApn;
+use App\Notifications\Concerns\PushesToDevices;
 use App\Support\TimeFormat;
 use Filament\Actions\Action;
 use Filament\Notifications\Notification as FilamentNotification;
@@ -21,7 +21,7 @@ use Symfony\Component\Mime\Email as SymfonyEmail;
  */
 class LunchPickRemoved extends Notification
 {
-    use PushesViaApn;
+    use PushesToDevices;
 
     public function __construct(public Lunch $lunch) {}
 
@@ -33,15 +33,15 @@ class LunchPickRemoved extends Notification
 
     public function toApn(object $notifiable): ApnMessage
     {
-        return ApnMessage::create()->title($this->title())->body($this->body());
+        return ApnMessage::create()->title($this->pushTitle())->body($this->pushBody());
     }
 
-    private function title(): string
+    protected function pushTitle(): string
     {
         return __('Your lunch pick for :date was removed', ['date' => $this->lunch->date->translatedFormat('D, j M')]);
     }
 
-    private function body(): string
+    protected function pushBody(): string
     {
         return __('The menu changed. Please choose again by :deadline.', ['deadline' => $this->lunch->deadline->translatedFormat(TimeFormat::time().', D j M')]);
     }
@@ -50,9 +50,9 @@ class LunchPickRemoved extends Notification
     {
         return (new BrandedMail)
             ->tone('alert', '🍽️', __('Lunch'))
-            ->subject($this->title())
-            ->greeting($this->title())
-            ->line($this->body())
+            ->subject($this->pushTitle())
+            ->greeting($this->pushTitle())
+            ->line($this->pushBody())
             ->action(__('Place your order'), MyLunch::getUrl(panel: 'account'))
             ->withSymfonyMessage(function (SymfonyEmail $message) {
                 $message->getHeaders()->addTextHeader(QueuedEmail::PRIORITY_HEADER, '10');
@@ -64,8 +64,8 @@ class LunchPickRemoved extends Notification
     public function toDatabase(object $notifiable): array
     {
         return FilamentNotification::make()
-            ->title($this->title())
-            ->body($this->body())
+            ->title($this->pushTitle())
+            ->body($this->pushBody())
             ->icon('heroicon-o-arrow-path')
             ->warning()
             ->actions([
