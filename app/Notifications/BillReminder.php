@@ -27,7 +27,7 @@ class BillReminder extends Notification
     /** @return array<int, string> */
     public function via(object $notifiable): array
     {
-        return $this->withApn($notifiable, ['database', 'mail']);
+        return $this->withPush($notifiable, ['database', 'mail']);
     }
 
     public function toApn(object $notifiable): ApnMessage

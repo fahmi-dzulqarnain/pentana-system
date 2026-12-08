@@ -9,6 +9,7 @@ use App\Models\User;
 use App\Notifications\ActivityPublished;
 use App\Notifications\BillReminder;
 use App\Notifications\Channels\ResilientApnChannel;
+use App\Notifications\Channels\ResilientFcmChannel;
 use App\Notifications\LunchVoteNudge;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Notifications\Events\NotificationFailed;
@@ -116,6 +117,117 @@ class PushNotificationTest extends TestCase
         DeviceToken::create(['user_id' => $withToken->id, 'token' => 'dev-tok']);
 
         $this->assertContains('mail', (new BillReminder(50.0, 1))->via($withToken));
+    }
+
+    private function configureFcm(): void
+    {
+        config(['firebase.projects.app.credentials' => '/tmp/fake.json']);
+    }
+
+    private function lunchVoteNudge(): LunchVoteNudge
+    {
+        return new LunchVoteNudge(Lunch::factory()->create([
+            'date' => today()->addDay()->toDateString(), 'status' => 'published', 'deadline' => now()->addHours(5),
+        ]));
+    }
+
+    private function memberWithToken(string $platform, $confirmedAt, string $token = 'tok'): User
+    {
+        $member = User::factory()->create();
+        DeviceToken::create(['user_id' => $member->id, 'token' => $token, 'platform' => $platform, 'confirmed_at' => $confirmedAt]);
+
+        return $member;
+    }
+
+    public function test_android_member_with_a_fresh_token_gets_fcm_instead_of_email(): void
+    {
+        $this->configureFcm();
+        $member = $this->memberWithToken('android', now());
+
+        $via = $this->lunchVoteNudge()->via($member);
+
+        $this->assertContains(ResilientFcmChannel::class, $via);
+        $this->assertNotContains('mail', $via);
+    }
+
+    public function test_android_member_with_a_stale_token_gets_both_push_and_email(): void
+    {
+        $this->configureFcm();
+        $member = $this->memberWithToken('android', now()->subDays(15));
+
+        $via = $this->lunchVoteNudge()->via($member);
+
+        $this->assertContains(ResilientFcmChannel::class, $via);
+        $this->assertContains('mail', $via);
+    }
+
+    public function test_android_member_with_an_unconfirmed_token_gets_both_push_and_email(): void
+    {
+        $this->configureFcm();
+        $member = $this->memberWithToken('android', null);
+
+        $via = $this->lunchVoteNudge()->via($member);
+
+        $this->assertContains(ResilientFcmChannel::class, $via);
+        $this->assertContains('mail', $via);
+    }
+
+    public function test_member_with_iphone_and_android_gets_both_pushes_and_no_email(): void
+    {
+        config(['broadcasting.connections.apn.key_id' => 'KEY123']);
+        $this->configureFcm();
+        $member = $this->memberWithToken('ios', null, 'ios-tok');
+        DeviceToken::create(['user_id' => $member->id, 'token' => 'and-tok', 'platform' => 'android', 'confirmed_at' => now()]);
+
+        $via = $this->lunchVoteNudge()->via($member);
+
+        $this->assertContains(ResilientApnChannel::class, $via);
+        $this->assertContains(ResilientFcmChannel::class, $via);
+        $this->assertNotContains('mail', $via);
+    }
+
+    public function test_member_with_iphone_and_stale_android_still_gets_no_email(): void
+    {
+        config(['broadcasting.connections.apn.key_id' => 'KEY123']);
+        $this->configureFcm();
+        $member = $this->memberWithToken('ios', null, 'ios-tok');
+        DeviceToken::create(['user_id' => $member->id, 'token' => 'and-tok', 'platform' => 'android', 'confirmed_at' => now()->subDays(15)]);
+
+        $via = $this->lunchVoteNudge()->via($member);
+
+        $this->assertContains(ResilientApnChannel::class, $via);
+        $this->assertContains(ResilientFcmChannel::class, $via);
+        $this->assertNotContains('mail', $via);
+    }
+
+    public function test_no_fcm_channel_when_firebase_is_unconfigured(): void
+    {
+        config(['firebase.projects.app.credentials' => null]);
+        $member = $this->memberWithToken('android', now());
+
+        $via = $this->lunchVoteNudge()->via($member);
+
+        $this->assertNotContains(ResilientFcmChannel::class, $via);
+        $this->assertContains('mail', $via);
+    }
+
+    public function test_an_android_token_never_goes_to_apns(): void
+    {
+        config(['broadcasting.connections.apn.key_id' => 'KEY123']);
+        $member = $this->memberWithToken('android', now());
+
+        $this->assertNotContains(ResilientApnChannel::class, $this->lunchVoteNudge()->via($member));
+    }
+
+    public function test_money_notices_email_android_members_who_have_push(): void
+    {
+        $this->configureFcm();
+        $member = $this->memberWithToken('android', now());
+
+        $via = (new BillReminder(50.0, 1))->via($member);
+
+        $this->assertContains(ResilientFcmChannel::class, $via);
+        $this->assertContains('mail', $via);
     }
 
     public function test_a_dead_token_is_pruned_so_the_member_falls_back_to_email(): void

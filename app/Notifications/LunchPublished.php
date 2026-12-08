@@ -27,7 +27,7 @@ class LunchPublished extends Notification
     /** @return array<int, string> */
     public function via(object $notifiable): array
     {
-        return $this->withApnOrMail($notifiable, ['database']);
+        return $this->withPushOrMail($notifiable, ['database']);
     }
 
     public function toApn(object $notifiable): ApnMessage
