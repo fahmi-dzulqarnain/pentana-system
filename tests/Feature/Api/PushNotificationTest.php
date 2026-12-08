@@ -131,4 +131,75 @@ class PushNotificationTest extends TestCase
         $this->assertDatabaseMissing('device_tokens', ['token' => 'dead-tok']);
         $this->assertDatabaseHas('device_tokens', ['token' => 'live-tok']);
     }
+
+    public function test_registering_stamps_the_token_as_confirmed(): void
+    {
+        $this->travelTo('2026-12-08 09:00:00');
+        Sanctum::actingAs($member = User::factory()->create());
+
+        $this->postJson('/api/v1/device-tokens', ['token' => 'fcm-1', 'platform' => 'android'])->assertCreated();
+
+        $this->assertSame('2026-12-08 09:00:00', DeviceToken::firstWhere('token', 'fcm-1')->confirmed_at->toDateTimeString());
+    }
+
+    public function test_registering_again_refreshes_the_confirmation(): void
+    {
+        Sanctum::actingAs($member = User::factory()->create());
+        DeviceToken::create(['user_id' => $member->id, 'token' => 'fcm-1', 'platform' => 'android', 'confirmed_at' => now()->subDays(20)]);
+
+        $this->postJson('/api/v1/device-tokens', ['token' => 'fcm-1', 'platform' => 'android'])->assertCreated();
+
+        $this->assertTrue($member->hasFreshAndroidPush());
+        $this->assertDatabaseCount('device_tokens', 1);
+    }
+
+    public function test_platform_must_be_ios_or_android_and_defaults_to_ios(): void
+    {
+        Sanctum::actingAs(User::factory()->create());
+
+        $this->postJson('/api/v1/device-tokens', ['token' => 't1', 'platform' => 'windows'])->assertStatus(422);
+        $this->postJson('/api/v1/device-tokens', ['token' => 't2'])->assertCreated();
+        $this->assertDatabaseHas('device_tokens', ['token' => 't2', 'platform' => 'ios']);
+    }
+
+    public function test_a_512_character_token_is_accepted_and_513_is_not(): void
+    {
+        Sanctum::actingAs(User::factory()->create());
+
+        $this->postJson('/api/v1/device-tokens', ['token' => str_repeat('a', 512), 'platform' => 'android'])->assertCreated();
+        $this->postJson('/api/v1/device-tokens', ['token' => str_repeat('b', 513), 'platform' => 'android'])->assertStatus(422);
+    }
+
+    public function test_tokens_route_to_their_own_platform_only(): void
+    {
+        $member = User::factory()->create();
+        DeviceToken::create(['user_id' => $member->id, 'token' => 'apn-1', 'platform' => 'ios']);
+        DeviceToken::create(['user_id' => $member->id, 'token' => 'fcm-1', 'platform' => 'android', 'confirmed_at' => now()]);
+
+        $this->assertSame(['apn-1'], $member->routeNotificationForApn());
+        $this->assertSame(['fcm-1'], $member->routeNotificationForFcm());
+    }
+
+    public function test_android_push_is_fresh_for_14_days_after_confirmation(): void
+    {
+        $member = User::factory()->create();
+        $token = DeviceToken::create(['user_id' => $member->id, 'token' => 'fcm-1', 'platform' => 'android', 'confirmed_at' => null]);
+        $this->assertFalse($member->hasFreshAndroidPush());
+
+        $token->update(['confirmed_at' => now()->subDays(14)->addMinute()]);
+        $this->assertTrue($member->hasFreshAndroidPush());
+
+        $token->update(['confirmed_at' => now()->subDays(14)->subMinute()]);
+        $this->assertFalse($member->hasFreshAndroidPush());
+    }
+
+    public function test_a_token_with_a_colon_can_be_removed(): void
+    {
+        Sanctum::actingAs($member = User::factory()->create());
+        DeviceToken::create(['user_id' => $member->id, 'token' => 'abc:DEF_-123', 'platform' => 'android']);
+
+        $this->deleteJson('/api/v1/device-tokens/abc%3ADEF_-123')->assertOk();
+
+        $this->assertDatabaseCount('device_tokens', 0);
+    }
 }

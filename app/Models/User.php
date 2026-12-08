@@ -298,10 +298,25 @@ class User extends Authenticatable implements FilamentUser, HasAppAuthentication
         return $this->hasMany(SupportTicket::class);
     }
 
-    /** APNs device tokens this member has registered (used by the apn notification channel). */
+    /** iPhone (APNs) device tokens this member has registered (used by the apn notification channel). */
     public function routeNotificationForApn(): array
     {
-        return $this->deviceTokens()->pluck('token')->all();
+        return $this->deviceTokens()->where('platform', 'ios')->pluck('token')->all();
+    }
+
+    /** Android (FCM) device tokens this member has registered, stale ones included. */
+    public function routeNotificationForFcm(): array
+    {
+        return $this->deviceTokens()->where('platform', 'android')->pluck('token')->all();
+    }
+
+    /** Whether an Android device confirmed its token recently enough to count as reachable. */
+    public function hasFreshAndroidPush(): bool
+    {
+        return $this->deviceTokens()
+            ->where('platform', 'android')
+            ->where('confirmed_at', '>=', now()->subDays(config('push.android_fresh_days')))
+            ->exists();
     }
 
     /**

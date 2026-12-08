@@ -9,18 +9,18 @@ use Illuminate\Http\Request;
 
 class DeviceTokenController extends Controller
 {
-    /** Register (or re-point) an APNs device token for the signed-in member. */
+    /** Register (or re-point) a push device token (APNs or FCM) for the signed-in member. */
     public function store(Request $request): JsonResponse
     {
         $data = $request->validate([
-            'token' => 'required|string|max:255',
-            'platform' => 'nullable|string|max:20',
+            'token' => 'required|string|max:512',
+            'platform' => 'nullable|in:ios,android',
         ]);
 
         // Upsert by token: the same device reassigns to whoever is currently signed in.
         DeviceToken::updateOrCreate(
             ['token' => $data['token']],
-            ['user_id' => $request->user()->id, 'platform' => $data['platform'] ?? 'ios'],
+            ['user_id' => $request->user()->id, 'platform' => $data['platform'] ?? 'ios', 'confirmed_at' => now()],
         );
 
         return response()->json(['message' => 'Device registered.'], 201);
