@@ -6,30 +6,54 @@ receives it, over which channels, and what stops it from firing twice.
 ## Delivery pipeline
 
 Every notification class lives in `app/Notifications/` and extends Laravel's
-`Notification`. Three channels are in play:
+`Notification`. Four channels are in play:
 
 | Channel | Surface | When it's used |
 |---|---|---|
 | `database` | Filament bell in the `/account` panel (and `GET /api/v1/notifications` in the mobile app) | Every notification except `BirthdayWish` |
-| `mail` | Email via the configured mailer | Every notification |
-| APNs push | Native iOS push via `laravel-notification-channels/apn` | Conditional — see below |
+| `mail` | Email via the configured mailer | Most notifications: support-ticket notices have no email, and routine notices skip it for members who get them by push (below) |
+| APNs push | Native iPhone push via `laravel-notification-channels/apn` (`ResilientApnChannel`) | Conditional — see below |
+| FCM push | Native Android push via Firebase Cloud Messaging, `laravel-notification-channels/fcm` (`ResilientFcmChannel`) | Conditional — see below |
 
-**APNs is opt-in per environment and per member.** The
-`PushesViaApn` concern (`app/Notifications/Concerns/PushesViaApn.php`) appends
-the APNs channel only when **both** hold:
+**Push is opt-in per environment and per member.** The
+`PushesToDevices` concern (`app/Notifications/Concerns/PushesToDevices.php`) appends
+a push channel per platform, each only when **both** hold:
 
-1. `config('broadcasting.connections.apn.key_id')` is set (the `APN_*` env
-   vars; dev/test environments without them silently skip push), and
-2. the member has at least one registered device token
-   (`User::routeNotificationForApn()` returns the tokens from the
-   `device_tokens` table; the mobile app registers them via
-   `POST /api/v1/device-tokens` and revokes via
-   `DELETE /api/v1/device-tokens/{token}`).
+1. the service is configured — `config('broadcasting.connections.apn.key_id')`
+   (the `APN_*` env vars) for APNs, `config('firebase.projects.app.credentials')`
+   (`FIREBASE_CREDENTIALS`) for FCM; dev/test environments without them silently
+   skip that push, and
+2. the member has a registered device token for that platform. Rows in
+   `device_tokens` carry a `platform`: `User::routeNotificationForFcm()` returns
+   the `android` tokens, `User::routeNotificationForApn()` every other token
+   (iPhones, including rows from before Android push). The mobile apps register
+   tokens via `POST /api/v1/device-tokens` and revoke via
+   `DELETE /api/v1/device-tokens/{token}`.
+
+A member with an iPhone and an Android phone gets both pushes. Each notification
+states its push text once (`pushTitle()` / `pushBody()` / `pushData()`), and the
+APNs and FCM messages are both built from it.
+
+**Two modes.** Each notification picks one in its `via()`:
+
+- `withPush()` — push **in addition to** the notification's own channels. The
+  money notices (`BillReminder`, `PaymentVerified`, `PaymentRejected`) keep their
+  email; support-ticket notices are bell + push.
+- `withPushOrMail()` — push **instead of** email, for routine notices (lunches,
+  activities). The daily email budget is smaller than the member list, so every
+  email push replaces is one that is not spooled and sent late. An iPhone token
+  replaces email as before. An Android token replaces it only while it is
+  **fresh** — confirmed by the app within `push.android_fresh_days`
+  (`PUSH_ANDROID_FRESH_DAYS`, 14 by default; `device_tokens.confirmed_at`, stamped
+  every time the app registers): an Android phone can accept a push silently after
+  notifications are switched off or the app is removed, and nothing tells us, so
+  a stale or never-confirmed Android token gets the push **and** the email.
 
 **Everything is delivered synchronously — by design.** No notification
 implements `ShouldQueue` because this deployment runs no queue worker (see
-each class's docblock). The APNs channel is appended *last*, so when a push
-send throws, the bell and email for that member have already been delivered.
+each class's docblock). Both push channels are wrapped (`ResilientApnChannel`,
+`ResilientFcmChannel`) and never throw: a failed push is logged, and the bell
+and email for that member go out regardless.
 
 ## Catalog
 
@@ -77,6 +101,16 @@ Consequence of the stamp + catch combination: a member whose send failed is
 **not retried** (the stamp wins). "No double-nudge" was deliberately chosen
 over "guaranteed delivery".
 
+**Push failures** never reach that catch: both push channels swallow and log
+their own errors. A token APNs or Firebase says is dead is deleted from
+`device_tokens` (FCM deletions are logged as a warning with the member and row
+id, never the token), so that member falls back to email. For FCM, a message
+Firebase rejects as malformed is logged and nothing else happens; any other FCM
+failure (credentials, quota, server error, network) is logged and stops FCM calls
+for the rest of that request or command, so a fan-out cannot hit php-fpm's 30 s
+limit. Operations, log lines and the switch-off: see
+[`deployment-internal-server.md`](deployment-internal-server.md) §7b.
+
 ## Content conventions
 
 - Push title/body and the Filament bell reuse the same `pushTitle()` /
@@ -100,7 +134,8 @@ Authenticated with a Sanctum token (`/api/v1`):
   the bell shows).
 - `POST /notifications/read` — mark as read.
 - `POST /device-tokens` / `DELETE /device-tokens/{token}` — register/revoke
-  the APNs token that `routeNotificationForApn()` pushes to.
+  the device's push token, with `platform` `ios` (the default) or `android`.
+  Registering again refreshes `confirmed_at`, which keeps an Android token fresh.
 
 ## Known gaps & accepted trade-offs
 

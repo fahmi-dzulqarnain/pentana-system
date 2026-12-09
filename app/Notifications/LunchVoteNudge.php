@@ -6,7 +6,7 @@ use App\Filament\Pages\MyLunch;
 use App\Mail\BrandedMail;
 use App\Models\Lunch;
 use App\Models\QueuedEmail;
-use App\Notifications\Concerns\PushesViaApn;
+use App\Notifications\Concerns\PushesToDevices;
 use App\Support\TimeFormat;
 use Filament\Actions\Action;
 use Filament\Notifications\Notification as FilamentNotification;
@@ -25,7 +25,7 @@ use Symfony\Component\Mime\Email as SymfonyEmail;
  */
 class LunchVoteNudge extends Notification
 {
-    use PushesViaApn;
+    use PushesToDevices;
 
     /** @var Collection<int, Lunch> in date order */
     public Collection $lunches;
@@ -39,7 +39,7 @@ class LunchVoteNudge extends Notification
     /** @return array<int, string> */
     public function via(object $notifiable): array
     {
-        return $this->withApnOrMail($notifiable, ['database']);
+        return $this->withPushOrMail($notifiable, ['database']);
     }
 
     public function toApn(object $notifiable): ApnMessage
@@ -47,7 +47,7 @@ class LunchVoteNudge extends Notification
         return ApnMessage::create()->title($this->pushTitle())->body($this->pushBody());
     }
 
-    private function pushTitle(): string
+    protected function pushTitle(): string
     {
         if ($this->lunches->count() > 1) {
             return __('Last call: lunch for :days', ['days' => $this->daysLine()]);
@@ -56,7 +56,7 @@ class LunchVoteNudge extends Notification
         return __('Last call: :menu', ['menu' => $this->menusLine($this->lunches->first()) ?: __('lunch menu')]);
     }
 
-    private function pushBody(): string
+    protected function pushBody(): string
     {
         return __("Voting closes at :deadline and you haven't responded.", ['deadline' => $this->deadline()]);
     }

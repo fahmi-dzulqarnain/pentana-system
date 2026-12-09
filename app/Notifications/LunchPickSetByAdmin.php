@@ -7,7 +7,7 @@ use App\Mail\BrandedMail;
 use App\Models\Lunch;
 use App\Models\LunchOption;
 use App\Models\QueuedEmail;
-use App\Notifications\Concerns\PushesViaApn;
+use App\Notifications\Concerns\PushesToDevices;
 use Filament\Actions\Action;
 use Filament\Notifications\Notification as FilamentNotification;
 use Illuminate\Notifications\Messages\MailMessage;
@@ -21,27 +21,27 @@ use Symfony\Component\Mime\Email as SymfonyEmail;
  */
 class LunchPickSetByAdmin extends Notification
 {
-    use PushesViaApn;
+    use PushesToDevices;
 
     public function __construct(public Lunch $lunch, public ?LunchOption $option) {}
 
     /** @return array<int, string> */
     public function via(object $notifiable): array
     {
-        return $this->withApnOrMail($notifiable, ['database']);
+        return $this->withPushOrMail($notifiable, ['database']);
     }
 
     public function toApn(object $notifiable): ApnMessage
     {
-        return ApnMessage::create()->title($this->title())->body($this->body());
+        return ApnMessage::create()->title($this->pushTitle())->body($this->pushBody());
     }
 
-    private function title(): string
+    protected function pushTitle(): string
     {
         return __('Your lunch pick for :date was changed', ['date' => $this->lunch->date->translatedFormat('D, j M')]);
     }
 
-    private function body(): string
+    protected function pushBody(): string
     {
         if (! $this->option) {
             return __('An admin marked you as not attending.');
@@ -54,9 +54,9 @@ class LunchPickSetByAdmin extends Notification
     {
         return (new BrandedMail)
             ->tone('lunch', '🍽️', __('Lunch'))
-            ->subject($this->title())
-            ->greeting($this->title())
-            ->line($this->body())
+            ->subject($this->pushTitle())
+            ->greeting($this->pushTitle())
+            ->line($this->pushBody())
             ->action(__('Place your order'), MyLunch::getUrl(panel: 'account'))
             ->withSymfonyMessage(function (SymfonyEmail $message) {
                 $message->getHeaders()->addTextHeader(QueuedEmail::PRIORITY_HEADER, '10');
@@ -68,8 +68,8 @@ class LunchPickSetByAdmin extends Notification
     public function toDatabase(object $notifiable): array
     {
         return FilamentNotification::make()
-            ->title($this->title())
-            ->body($this->body())
+            ->title($this->pushTitle())
+            ->body($this->pushBody())
             ->icon('heroicon-o-arrow-path')
             ->warning()
             ->actions([

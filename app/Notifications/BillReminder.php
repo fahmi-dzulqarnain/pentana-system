@@ -4,7 +4,7 @@ namespace App\Notifications;
 
 use App\Mail\BrandedMail;
 use App\Models\QueuedEmail;
-use App\Notifications\Concerns\PushesViaApn;
+use App\Notifications\Concerns\PushesToDevices;
 use Filament\Actions\Action;
 use Filament\Notifications\Notification as FilamentNotification;
 use Filament\Pages\Dashboard;
@@ -20,14 +20,14 @@ use Symfony\Component\Mime\Email as SymfonyEmail;
  */
 class BillReminder extends Notification
 {
-    use PushesViaApn;
+    use PushesToDevices;
 
     public function __construct(public float $outstanding, public int $unpaidCount) {}
 
     /** @return array<int, string> */
     public function via(object $notifiable): array
     {
-        return $this->withApn($notifiable, ['database', 'mail']);
+        return $this->withPush($notifiable, ['database', 'mail']);
     }
 
     public function toApn(object $notifiable): ApnMessage
@@ -35,12 +35,12 @@ class BillReminder extends Notification
         return ApnMessage::create()->title($this->pushTitle())->body($this->pushBody());
     }
 
-    private function pushTitle(): string
+    protected function pushTitle(): string
     {
         return __('Outstanding dues reminder');
     }
 
-    private function pushBody(): string
+    protected function pushBody(): string
     {
         return __('MYR :amount outstanding across :count bill(s).', $this->amounts());
     }

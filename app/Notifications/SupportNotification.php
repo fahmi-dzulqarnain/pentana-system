@@ -5,7 +5,7 @@ namespace App\Notifications;
 use App\Filament\Resources\SupportTickets\SupportTicketResource;
 use App\Models\SupportMessage;
 use App\Models\SupportTicket;
-use App\Notifications\Concerns\PushesViaApn;
+use App\Notifications\Concerns\PushesToDevices;
 use Filament\Actions\Action;
 use Filament\Notifications\Notification as FilamentNotification;
 use Illuminate\Notifications\Notification;
@@ -22,7 +22,7 @@ use NotificationChannels\Apn\ApnMessage;
  */
 abstract class SupportNotification extends Notification
 {
-    use PushesViaApn;
+    use PushesToDevices;
 
     public function __construct(public SupportTicket $ticket, public ?SupportMessage $message = null) {}
 
@@ -44,18 +44,32 @@ abstract class SupportNotification extends Notification
     /** @return array<int, string> */
     public function via(object $notifiable): array
     {
-        return $this->withApn($notifiable, ['database']);
+        return $this->withPush($notifiable, ['database']);
     }
 
     public function toApn(object $notifiable): ApnMessage
     {
-        $apn = ApnMessage::create()
-            ->title($this->title())
-            ->body($this->message
-                ? $this->ticket->subject.': '.Str::limit($this->message->body, 120)
-                : $this->ticket->subject);
+        $apn = ApnMessage::create()->title($this->pushTitle())->body($this->pushBody());
 
         return $this->deepLinksToThread() ? $apn->custom('ticket_id', $this->ticket->id) : $apn;
+    }
+
+    protected function pushTitle(): string
+    {
+        return $this->title();
+    }
+
+    protected function pushBody(): string
+    {
+        return $this->message
+            ? $this->ticket->subject.': '.Str::limit($this->message->body, 120)
+            : $this->ticket->subject;
+    }
+
+    /** @return array<string, string> */
+    protected function pushData(): array
+    {
+        return $this->deepLinksToThread() ? ['ticket_id' => (string) $this->ticket->id] : [];
     }
 
     /** @return array<string, mixed> */

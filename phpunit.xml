@@ -37,5 +37,7 @@
         <env name="PULSE_ENABLED" value="false"/>
         <env name="TELESCOPE_ENABLED" value="false"/>
         <env name="NIGHTWATCH_ENABLED" value="false"/>
+        <!-- Firebase off even if a developer .env has real credentials; FCM tests set the config themselves. -->
+        <env name="FIREBASE_CREDENTIALS" value="" force="true"/>
     </php>
 </phpunit>
