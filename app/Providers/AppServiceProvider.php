@@ -6,6 +6,7 @@ use App\Http\Middleware\SetLocale;
 use App\Mail\BudgetedTransport;
 use App\Models\DeviceToken;
 use App\Models\User;
+use App\Notifications\Channels\FcmFailure;
 use App\Notifications\Channels\ResilientFcmChannel;
 use App\Notifications\PasswordResetLink;
 use App\Services\BankStatements\PdftotextExtractor;
@@ -28,11 +29,12 @@ use Illuminate\Notifications\Events\NotificationFailed;
 use Illuminate\Notifications\Events\NotificationSending;
 use Illuminate\Notifications\Events\NotificationSent;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Vite;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Validation\Rules\Password;
-use Kreait\Firebase\Exception\Messaging\InvalidArgument;
+use Kreait\Firebase\Exception\Messaging\SenderIdMismatch;
 use Kreait\Firebase\Messaging\SendReport;
 use Livewire\Livewire;
 use NotificationChannels\Apn\ApnChannel;
@@ -145,34 +147,29 @@ class AppServiceProvider extends ServiceProvider
 
         // Same for FCM, which reports per token. A token Firebase no longer knows (app
         // uninstalled, token rotated) must go, or the member stays off email for good. A
-        // rejected message is our bug: report it, but it is neither an outage nor a dead token.
-        // Anything else means Firebase itself is struggling, so stop calling it for this run.
-        // messageTargetWasInvalid() is only a regex on the error text, and Google's auth error
-        // ("Request had invalid authentication credentials. Expected OAuth 2 access token...")
-        // matches it, so it counts only when the error really is an InvalidArgument: bad
-        // credentials must never delete members' tokens.
+        // message FCM rejected is our bug: report it, but it is neither an outage nor a dead
+        // token. Anything else means Firebase itself (or our access to it) is failing, so stop
+        // calling it for this run. FcmFailure explains why bad credentials can never land in
+        // the dead-token branch.
         Event::listen(NotificationFailed::class, function (NotificationFailed $e): void {
             $report = $e->data['report'] ?? null;
-            if ($e->channel !== FcmChannel::class || ! $report instanceof SendReport) {
+            if ($e->channel !== FcmChannel::class || ! $report instanceof SendReport || ! $report->isFailure()) {
                 return;
             }
 
-            $deadToken = $report->messageWasSentToUnknownToken()
-                || ($report->error() instanceof InvalidArgument && $report->messageTargetWasInvalid());
+            $failure = FcmFailure::of($report);
 
-            if ($deadToken) {
-                DeviceToken::where('token', $report->target()->value())->delete();
+            if ($failure === FcmFailure::DeadToken) {
+                self::pruneFcmToken($report);
 
                 return;
             }
 
-            if (! $report->messageWasInvalid()) {
+            if ($failure === FcmFailure::TransportDown) {
                 ResilientFcmChannel::markTransportDown();
             }
 
-            if ($report->error() !== null) {
-                report($report->error());
-            }
+            report($report->error());
         });
 
         // FilePond has no Malay locale, so its English idle prompt leaked into the ms UI.
@@ -192,6 +189,32 @@ class AppServiceProvider extends ServiceProvider
 
     /** APNs reasons that mean the token will never deliver again. */
     public const DEAD_APN_TOKEN_ERRORS = ['Unregistered', 'BadDeviceToken', 'DeviceTokenNotForTopic'];
+
+    /**
+     * Deletes an Android token FCM will never deliver to, and says so in the log: a run of
+     * these right after setup means the server's credentials are for the wrong Firebase
+     * project, not that members' phones died. The token value itself is never logged.
+     */
+    private static function pruneFcmToken(SendReport $report): void
+    {
+        $error = $report->error();
+        $row = DeviceToken::where('token', $report->target()->value())->first();
+
+        if ($row !== null) {
+            $row->delete();
+            Log::warning('Deleted an Android push token that Firebase rejected', [
+                'user_id' => $row->user_id,
+                'device_token_id' => $row->id,
+                'reason' => class_basename($error),
+            ]);
+        }
+
+        // A sender mismatch means the token belongs to another Firebase project than our
+        // credentials: an operator error worth surfacing, not a dead phone.
+        if ($error instanceof SenderIdMismatch) {
+            report($error);
+        }
+    }
 
     public const DATE_FORMAT = 'j M Y';
 
