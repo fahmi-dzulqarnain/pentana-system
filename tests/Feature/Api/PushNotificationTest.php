@@ -13,6 +13,7 @@ use App\Notifications\Channels\ResilientFcmChannel;
 use App\Notifications\LunchVoteNudge;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Notifications\Events\NotificationFailed;
+use Illuminate\Support\Facades\DB;
 use Laravel\Sanctum\Sanctum;
 use NotificationChannels\Apn\ApnChannel;
 use Tests\TestCase;
@@ -290,6 +291,56 @@ class PushNotificationTest extends TestCase
 
         $this->assertSame(['apn-1'], $member->routeNotificationForApn());
         $this->assertSame(['fcm-1'], $member->routeNotificationForFcm());
+    }
+
+    public function test_a_legacy_non_android_platform_still_goes_to_apns_and_never_to_fcm(): void
+    {
+        // Before Android push the API accepted any platform string, and every row went to APNs.
+        config(['broadcasting.connections.apn.key_id' => 'KEY123']);
+        $this->configureFcm();
+        $member = $this->memberWithToken('iphone', null, 'legacy-tok');
+
+        $this->assertSame(['legacy-tok'], $member->routeNotificationForApn());
+        $this->assertSame([], $member->routeNotificationForFcm());
+
+        $via = $this->lunchVoteNudge()->via($member);
+        $this->assertContains(ResilientApnChannel::class, $via);
+        $this->assertNotContains(ResilientFcmChannel::class, $via);
+        $this->assertNotContains('mail', $via);
+    }
+
+    public function test_push_or_mail_costs_one_token_query_for_an_iphone_member_while_firebase_is_unset(): void
+    {
+        config(['broadcasting.connections.apn.key_id' => 'KEY123', 'firebase.projects.app.credentials' => null]);
+        $member = $this->memberWithToken('ios', null);
+        $nudge = $this->lunchVoteNudge();
+
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $via = $nudge->via($member);
+        $queries = DB::getQueryLog();
+        DB::disableQueryLog();
+
+        $this->assertSame(['database', ResilientApnChannel::class], $via);
+        $this->assertCount(1, $queries, 'the same as before Android push: one device_tokens lookup');
+    }
+
+    public function test_an_iphone_member_gains_no_fcm_channel_when_firebase_is_configured(): void
+    {
+        config(['broadcasting.connections.apn.key_id' => 'KEY123']);
+        $this->configureFcm();
+        $member = $this->memberWithToken('ios', null);
+
+        $this->assertNotContains(ResilientFcmChannel::class, $this->lunchVoteNudge()->via($member));
+        $this->assertNotContains(ResilientFcmChannel::class, (new BillReminder(50.0, 1))->via($member));
+    }
+
+    public function test_an_iphone_member_is_emailed_routine_notices_while_apns_is_unconfigured(): void
+    {
+        config(['broadcasting.connections.apn.key_id' => null]);
+        $member = $this->memberWithToken('ios', null);
+
+        $this->assertSame(['database', 'mail'], $this->lunchVoteNudge()->via($member));
     }
 
     public function test_android_push_is_fresh_for_14_days_after_confirmation(): void

@@ -10,7 +10,8 @@ use NotificationChannels\Fcm\Resources\Notification as FcmNotification;
 /**
  * Adds device push to a notification - but only when APNs (iPhone) or Firebase (Android)
  * is configured and the member actually has a token for that platform. Dev/test
- * environments without `APN_*` / `FIREBASE_CREDENTIALS` env never gain the channels, so notifications keep working without touching APNs.
+ * environments without `APN_*` / `FIREBASE_CREDENTIALS` env never gain the channels, so
+ * notifications keep working without touching APNs or Firebase.
  *
  * Each notification states its push text once (pushTitle/pushBody/pushData); APNs and
  * FCM messages are both built from it, so the two platforms can never drift apart.
@@ -46,15 +47,7 @@ trait PushesToDevices
      */
     protected function withPush(object $notifiable, array $channels): array
     {
-        if ($this->canPushToIphone($notifiable)) {
-            $channels[] = ResilientApnChannel::class;
-        }
-
-        if ($this->canPushToAndroid($notifiable)) {
-            $channels[] = ResilientFcmChannel::class;
-        }
-
-        return $channels;
+        return $this->addPushChannels($channels, $this->pushTargets($notifiable));
     }
 
     /**
@@ -65,18 +58,19 @@ trait PushesToDevices
      * failed push, so a member without working push falls back to email.
      *
      * An iPhone token is trusted as before. An Android token only replaces email while it
-     * is fresh (confirmed within the last 14 days): an Android phone can accept a push
-     * silently after notifications are switched off or the app is removed, and nothing
-     * tells us, so a token that has not checked in recently gets push AND email.
+     * is fresh (confirmed within `push.android_fresh_days`, 14 by default): an Android phone
+     * can accept a push silently after notifications are switched off or the app is removed,
+     * and nothing tells us, so a token that has not checked in recently gets push AND email.
      *
      * @param  array<int, string>  $channels
      */
     protected function withPushOrMail(object $notifiable, array $channels): array
     {
-        $channels = $this->withPush($notifiable, $channels);
+        $targets = $this->pushTargets($notifiable);
+        $channels = $this->addPushChannels($channels, $targets);
 
-        $replacesMail = $this->canPushToIphone($notifiable)
-            || ($this->canPushToAndroid($notifiable) && $notifiable->hasFreshAndroidPush());
+        $replacesMail = $targets['iphone']
+            || ($targets['android'] && $notifiable->hasFreshAndroidPush());
 
         if (! $replacesMail) {
             $channels[] = 'mail';
@@ -85,17 +79,40 @@ trait PushesToDevices
         return $channels;
     }
 
-    private function canPushToIphone(object $notifiable): bool
+    /**
+     * @param  array<int, string>  $channels
+     * @param  array{iphone: bool, android: bool}  $targets
+     * @return array<int, string>
+     */
+    private function addPushChannels(array $channels, array $targets): array
     {
-        return config('broadcasting.connections.apn.key_id')
-            && method_exists($notifiable, 'routeNotificationForApn')
-            && ! empty($notifiable->routeNotificationForApn());
+        if ($targets['iphone']) {
+            $channels[] = ResilientApnChannel::class;
+        }
+
+        if ($targets['android']) {
+            $channels[] = ResilientFcmChannel::class;
+        }
+
+        return $channels;
     }
 
-    private function canPushToAndroid(object $notifiable): bool
+    /**
+     * Which platforms this member can be pushed to, looked up once per via() call. Each
+     * platform costs a token query only when its service is configured, so with Firebase
+     * unset this is the single APNs lookup it was before Android push.
+     *
+     * @return array{iphone: bool, android: bool}
+     */
+    private function pushTargets(object $notifiable): array
     {
-        return config('firebase.projects.app.credentials')
-            && method_exists($notifiable, 'routeNotificationForFcm')
-            && ! empty($notifiable->routeNotificationForFcm());
+        return [
+            'iphone' => config('broadcasting.connections.apn.key_id')
+                && method_exists($notifiable, 'routeNotificationForApn')
+                && ! empty($notifiable->routeNotificationForApn()),
+            'android' => config('firebase.projects.app.credentials')
+                && method_exists($notifiable, 'routeNotificationForFcm')
+                && ! empty($notifiable->routeNotificationForFcm()),
+        ];
     }
 }
