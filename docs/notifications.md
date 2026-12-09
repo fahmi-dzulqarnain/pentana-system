@@ -11,7 +11,7 @@ Every notification class lives in `app/Notifications/` and extends Laravel's
 | Channel | Surface | When it's used |
 |---|---|---|
 | `database` | Filament bell in the `/account` panel (and `GET /api/v1/notifications` in the mobile app) | Every notification except `BirthdayWish` |
-| `mail` | Email via the configured mailer | Every notification, except routine notices to members who get them by push (below) |
+| `mail` | Email via the configured mailer | Most notifications: support-ticket notices have no email, and routine notices skip it for members who get them by push (below) |
 | APNs push | Native iPhone push via `laravel-notification-channels/apn` (`ResilientApnChannel`) | Conditional — see below |
 | FCM push | Native Android push via Firebase Cloud Messaging, `laravel-notification-channels/fcm` (`ResilientFcmChannel`) | Conditional — see below |
 

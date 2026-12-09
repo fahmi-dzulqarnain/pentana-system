@@ -434,11 +434,14 @@ Only `FIREBASE_CREDENTIALS` needs setting; the other two are shown with their de
 Run both checks on the server from `/var/www/pentana`, right after `php artisan optimize`.
 
 **1. Credentials, project and API — no phone needed.** This asks FCM to *validate* (not send)
-a message to a throwaway topic, as `www-data`, the user php-fpm runs as:
+a message to a throwaway topic, as `www-data`, the user php-fpm runs as. `XDG_CONFIG_HOME=/tmp`
+gives tinker somewhere it may write its settings: `www-data` cannot write to its own home
+directory, and without it tinker stops with `Writing to directory … is not allowed.` before
+running anything.
 
 ```bash
 cd /var/www/pentana
-sudo -u www-data php artisan tinker --execute='print_r(app(\Kreait\Firebase\Contract\Messaging::class)->validate(["topic" => "pentana-setup-check", "notification" => ["title" => "Setup check", "body" => "Setup check"]]));'
+sudo -u www-data env XDG_CONFIG_HOME=/tmp php artisan tinker --execute='print_r(app(\Kreait\Firebase\Contract\Messaging::class)->validate(["topic" => "pentana-setup-check", "notification" => ["title" => "Setup check", "body" => "Setup check"]]));'
 ```
 
 Success prints the message name FCM would have used, with the project in it:
@@ -473,7 +476,7 @@ Your user id should be listed with a `confirmed_at` of just now. Then send a tes
 that account's Android phone(s) only (no bell, no email) — replace `123` with your user id:
 
 ```bash
-sudo -u www-data php artisan tinker --execute='$r = app(\Kreait\Firebase\Contract\Messaging::class)->sendMulticast(["notification" => ["title" => "PENTANA", "body" => "Android push check"]], \App\Models\User::findOrFail(123)->routeNotificationForFcm()); echo $r->successes()->count()." sent, ".$r->failures()->count()." failed".PHP_EOL;'
+sudo -u www-data env XDG_CONFIG_HOME=/tmp php artisan tinker --execute='$r = app(\Kreait\Firebase\Contract\Messaging::class)->sendMulticast(["notification" => ["title" => "PENTANA", "body" => "Android push check"]], \App\Models\User::findOrFail(123)->routeNotificationForFcm()); echo $r->successes()->count()." sent, ".$r->failures()->count()." failed".PHP_EOL;'
 ```
 
 `1 sent, 0 failed` and the notification on the phone means Android push works end to end.
