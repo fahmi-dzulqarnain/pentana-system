@@ -413,7 +413,7 @@ The `storage/app/private` ACLs from section 7 (`rwx` plus the default `-d` entry
 already be in place; the `firebase` directory only needs traverse, like `apns`.
 
 **Env** (then `php artisan optimize` — config is cached, so edits don't take effect without
-it; `php artisan config:clear` alone also works but leaves config uncached):
+it):
 
 ```dotenv
 FIREBASE_CREDENTIALS=/var/www/pentana/storage/app/private/firebase/service-account.json
@@ -423,54 +423,134 @@ PUSH_ANDROID_FRESH_DAYS=14
 
 | Key | Default | Meaning |
 |---|---|---|
-| `FIREBASE_CREDENTIALS` | unset | Absolute path to the service-account JSON. Unset = FCM off. |
+| `FIREBASE_CREDENTIALS` | unset | Absolute path to the service-account JSON. Unset = FCM off. `GOOGLE_APPLICATION_CREDENTIALS` is ignored. |
 | `FIREBASE_HTTP_CLIENT_TIMEOUT` | `5` | Seconds before a call to Firebase counts as failed. |
 | `PUSH_ANDROID_FRESH_DAYS` | `14` | How long an Android token counts as reachable after the app last confirmed it. |
 
 Only `FIREBASE_CREDENTIALS` needs setting; the other two are shown with their defaults.
 
+### Check it works
+
+Run both checks on the server from `/var/www/pentana`, right after `php artisan optimize`.
+
+**1. Credentials, project and API — no phone needed.** This asks FCM to *validate* (not send)
+a message to a throwaway topic, as `www-data`, the user php-fpm runs as:
+
+```bash
+cd /var/www/pentana
+sudo -u www-data php artisan tinker --execute='print_r(app(\Kreait\Firebase\Contract\Messaging::class)->validate(["topic" => "pentana-setup-check", "notification" => ["title" => "Setup check", "body" => "Setup check"]]));'
+```
+
+Success prints the message name FCM would have used, with the project in it:
+
+```
+Array
+(
+    [name] => projects/<project-id>/messages/fake_message_id
+)
+```
+
+`<project-id>` must be the project the Android app is built with (see *Wrong project*). This
+proves the file is readable by `www-data`, Google accepts the key, and the FCM API is enabled.
+Nothing reaches any phone. Common failures:
+
+| Output | Meaning |
+|---|---|
+| `Unable to determine the Firebase Project ID.` | `FIREBASE_CREDENTIALS` is empty in the cached config: set it in `.env`, run `php artisan optimize`. |
+| `SplFileObject::__construct(...): Failed to open stream: ...` | Wrong path (`No such file or directory`) or `www-data` cannot read the file (`Permission denied`): recheck the path and the ACLs above. |
+| `InvalidMessage` … `invalid_grant` | Google refused the key: it was deleted or disabled in the console, or the server clock is wrong (`timedatectl`). Generate a new key. |
+| `AuthenticationError` mentioning permission denied, or that the Firebase Cloud Messaging API "has not been used in project … or it is disabled" | The service account may not send for this project, or the *Firebase Cloud Messaging API* is off: enable it in the Google Cloud console for that project. |
+| `ApiConnectionFailed` | The server cannot reach Google (firewall, DNS, proxy). |
+
+**2. A real phone.** Sign in to the Android app with your own account and open it once; that
+registers the token. Then check the row is there (prints ids and dates, never token values):
+
+```bash
+php artisan tinker --execute='dump(\App\Models\DeviceToken::where("platform", "android")->latest("id")->take(5)->get(["id", "user_id", "confirmed_at"])->toArray());'
+```
+
+Your user id should be listed with a `confirmed_at` of just now. Then send a test push to
+that account's Android phone(s) only (no bell, no email) — replace `123` with your user id:
+
+```bash
+sudo -u www-data php artisan tinker --execute='$r = app(\Kreait\Firebase\Contract\Messaging::class)->sendMulticast(["notification" => ["title" => "PENTANA", "body" => "Android push check"]], \App\Models\User::findOrFail(123)->routeNotificationForFcm()); echo $r->successes()->count()." sent, ".$r->failures()->count()." failed".PHP_EOL;'
+```
+
+`1 sent, 0 failed` and the notification on the phone means Android push works end to end.
+
+### To switch Android push off
+
+Remove the `FIREBASE_CREDENTIALS` line from `.env` (or leave it blank) and run
+`php artisan optimize`. From the next request on, nothing contacts Firebase; Android members
+get their email again, and iPhone push, bell and email are unaffected. Their `android` rows
+stay in `device_tokens` and are used again once the key is back.
+
+Do this first when the log shows the *Wrong project* pattern below, or when Firebase keeps
+failing (the same error on every notice) and you cannot fix it straight away — then fix the
+cause, set the key again and repeat *Check it works*.
+
 ### Who gets an Android push
 
 A member gets one when `FIREBASE_CREDENTIALS` is set and they have an `android` row in
 `device_tokens`. For routine notices ("push instead of email"), the push replaces the email
-only if the app confirmed its token within the last 14 days (`device_tokens.confirmed_at`,
-refreshed every time the app registers its token). A token older than that, or never
-confirmed, still gets the push **and** the member gets the email — Android can accept a push
-silently after notifications are switched off or the app is removed, so a stale token is not
-trusted to replace email. iPhone tokens are unaffected.
+only if the app confirmed its token within `PUSH_ANDROID_FRESH_DAYS` (14 by default;
+`device_tokens.confirmed_at`, refreshed every time the app registers its token). A token older
+than that, or never confirmed, still gets the push **and** the member gets the email — Android
+can accept a push silently after notifications are switched off or the app is removed, so a
+stale token is not trusted to replace email. Every token that is not `android` goes to APNs
+exactly as before (section 7); Android tokens never do.
 
 ### Failures
 
-A Firebase problem never breaks the bell or the email.
+A Firebase problem never breaks the bell or the email. Each failed push is one of three
+kinds:
 
-- **Dead token** — Firebase says the token is unregistered or unknown, or rejects it as an
-  invalid token. It is deleted from `device_tokens` on the first failure, so the member falls
-  back to email, and the app registers a new one the next time it is opened. This is not
-  written to `laravel.log`.
-- **Any other failure** (network, Firebase server error, authentication) is reported to
-  `storage/logs/laravel.log` and stops further FCM calls for the rest of that web request or
-  scheduled command, so a fan-out cannot run into the 30-second php-fpm limit. Members skipped
-  that way get the bell only for that notice. The next request or command tries Firebase again.
+- **Dead token** — Firebase says the token is unregistered or unknown (`NotFound`), that it
+  belongs to another Firebase project (`SenderIdMismatch`), or rejects it as not a valid
+  registration token. That one row is deleted from `device_tokens`, so the member falls back
+  to email until the app registers again (the next time it is opened). Every deletion writes
+  a warning to `storage/logs/laravel.log`:
+  `Deleted an Android push token that Firebase rejected {"user_id":…,"device_token_id":…,"reason":"NotFound"}`
+  — the token itself is never logged. A `SenderIdMismatch` is also logged as an error,
+  because it means the server's key and the app disagree about the project. Other members'
+  pushes carry on.
+- **Our message rejected** — FCM refuses the message the server built (a bug on our side).
+  The error is logged; the token is kept and nothing else stops.
+- **Anything else** — authentication (including a refused key, `invalid_grant`), missing
+  permission, quota, a Firebase server error, a timeout or no network. The error is logged and
+  the server stops calling Firebase for the rest of that web request or scheduled command, so
+  a fan-out cannot run into the 30-second php-fpm limit. Members skipped that way get the bell
+  and any email that notice sends anyway; on a routine notice, a member whose fresh Android
+  token stands in for email gets the bell only. The next request or command tries Firebase
+  again, so a lasting failure costs one failed call and one log entry per request or command
+  that sends notices — switch Android push off until it is fixed.
 
 ### Wrong project
 
 Firebase reports a token that belongs to a *different* Firebase project as a sender
-mismatch, and the server treats that as a dead token. So if the service-account JSON is for
-the wrong project, Android tokens are **deleted as notices go out**: those members fall back
-to email, and their apps register again the next time they are opened. Nothing in
-`laravel.log` flags it. If Android members suddenly lose push after setup, check first that
-the JSON's project is the one the app was built with (`project_id` inside the JSON).
+mismatch, and the server deletes it as a dead token. So with a service-account JSON for the
+wrong project the loss **repeats**: each Android token is deleted on its first notice; the app
+registers it again the next time it is opened, with a fresh `confirmed_at`, so it replaces
+email again; and the next routine notice deletes it again. Active Android members get
+**neither push nor email** for the first routine notice after every app open.
+
+In `laravel.log` this shows as `Deleted an Android push token that Firebase rejected` warnings
+with `"reason":"SenderIdMismatch"`, each with a `SenderIdMismatch` error beside it. When you see
+them, switch Android push off (above) first, then compare the JSON's `project_id` with the
+project the app was built with, install the right key, and run *Check it works* again.
 
 ### Diagnosing
 
-- No Android push at all: confirm `FIREBASE_CREDENTIALS` is set, the path is absolute and the
-  file is readable by `www-data` (`sudo -u www-data head -c1 <path>`), and that you ran
+- No Android push at all: run *Check it works* step 1. Confirm `FIREBASE_CREDENTIALS` is set,
+  the path is absolute and the file is readable by `www-data`
+  (`sudo -u www-data test -r <path> && echo readable`), and that you ran
   `php artisan optimize` after editing `.env`.
-- `grep -i -E 'firebase|fcm|google' storage/logs/laravel.log | tail` for credential, network
-  or server errors.
-- `device_tokens` rows for the member with `platform = 'android'`: none means the app has not
-  registered (or the token was pruned); check `confirmed_at` against the 14-day window if a
-  member gets both push and email.
+- `grep -i -E 'firebase|fcm|google|push token' storage/logs/laravel.log | tail` for
+  credential, network or server errors and pruned tokens.
+- `device_tokens` rows for the member with `platform = 'android'` (the query in *Check it
+  works* step 2): none means the app has not registered (or the token was pruned); check
+  `confirmed_at` against the `PUSH_ANDROID_FRESH_DAYS` window if a member gets both push and
+  email.
 
 ## 8. Email (Resend)
 
